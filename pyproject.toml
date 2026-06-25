@@ -1,0 +1,27 @@
+[build-system]
+requires = ["setuptools>=80", "setuptools-scm[simple]>=8"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+where = ["src"]  # list of folders that contain the packages (["."] by default)
+include = ["rmellipse*"]  # package names should match these glob patterns (["*"] by default)
+exclude = [""]  # exclude packages matching these glob patterns (empty by default)
+namespaces = false
+
+
+
+[project]
+name = "connector-effect-models"
+version = "0.1.0"
+description = "Add your description here"
+readme = "README.md"
+requires-python = ">=3.14"
+dependencies = [
+    "ipython>=9.13.0",
+    "matplotlib>=3.10.9",
+    "numpy>=2.4.4",
+    "pandas>=3.0.2",
+    "rmellipse>=0.4.4",
+    "scikit-rf>=1.11.0",
+    "scipy>=1.17.1",
+]
