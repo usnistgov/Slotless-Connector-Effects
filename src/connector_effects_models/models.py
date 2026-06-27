@@ -20,11 +20,6 @@ Created on Fri Aug 30 09:47:33 2024
 # v6.1 - Add support for MUFmeas uncertianty propagation
 # v7 - Improve capacitance model and add lumped-inductance models
 
-# Function version overview
-#
-# v0 is an inductance-only model with reference plane translation to account for physical length. 
-# v1 tries to account for more distributed effects than v0, but requires a "fudge factor" for the pin gap capacitance.
-# v2 adds distributed effects along the radial direction of the pin gap to get rid of the fudge factor. It also adopts inductance-only models for some small features.
 
 # Recomended functions for modeling half connectors
 # connector_half_male_v1
@@ -356,25 +351,7 @@ def pin_gap_capacitance_v0(
     # That's all folks
     return C # Farad
     
-def pin_gap_capacitance_v1(
-        diameter_inner_conductor: float = 1.0423E-3, # meters, inner conductor diameter
-        diameter_pin: float = 511E-6, # meters, pin diameter
-        pin_gap: float = 20E-6 # meters, distance between center conductor pin faces
-        ):
- 
-    # Start with an annular capacitor with no fringing fields
-    C = pin_gap_capacitance_v0(
-        diameter_inner_conductor,
-        diameter_pin,
-        pin_gap)
-    
-    # Fudge factor to get better agreement with FEM simulations for connectors with 2.4 mm female slotless connectors.
-    # I just changed this by hand until the full-wave simulations agreed with the models.
-    # I don't think you need this if you come up with a model that accounts for distributed effects within the pin gap and the slotless female connector (see v2 models).
-    C = 0.7*C # Farad, tested for 2.4 mm connectors
-        
-    # That's all folks
-    return C # Farad
+
 
 from matplotlib import pyplot as plt
 plt.rcParams['axes.formatter.useoffset'] = False # turn off y axis offset
@@ -1298,8 +1275,6 @@ def connector_full_female_slotless_with_cap_v2(
     # This doesn't help with half connectors, but it does illustrate that compact models are an accurate representation of mated connectors.
     # The S-parameters can be compared to full-wave simulations or to Figs. 8, 9, 12, and 13 from IEEE Std 287.3-2021.
     
-    # The main improvement of v2 over v1 is that it gets rid of the fudge-factor on the pin-gap capacitance.
-    # The fudge factor is eliminated by adding a radial slot waveguide that improves accounting for distributed effects.
     
     # We start by modeling the outer chamfer of the female center conductor as in other models.
     # Next, we consider the gap between the face of the female pin and the face of the pin of an ideal coax connecter.
@@ -2104,22 +2079,6 @@ def connector_half_female_slotless_v2(
         zero_length=True, # If True, then deembed the physical lenght of the connector with a length of ideal coax
         ):
        
-    # This is a half-connector model for a 2.4 mm female slotless half connector.
-    # The main improvement of v2 over v1 is that it gets rid of the fudge-factor on the capacitance.
-    # The fudge factor is eliminated by adding a radial slot waveguide that improves accounting for distributed effects.
-    
-    # We start by modeling the outer chamfer of the female centerconductor as in other models.
-    # Next, we consider the gap between the face of the female pin and the face of the pin of an ideal coax connecter.
-    # We treat the gap between these faces as a radial slot waveguide with two ports and consider a wave that travels radially between the ports.
-    # One port is at the outer face of the pin gap and the other port is at the face a cylinder with diameter and axis aligned with the inner bore of the female connector
-    # We divide the radial slot waveguie into discreet segments and cascade them to come up with the S-parameters between the ports.
-    # Next, we consider a lumped-element inductance that accounts for the magnetic fields near the female inner chamfer and in the space of the female-bore cylinder between the pin faces.
-    # Next, we model the region between the female pin face and the female contact point as a micro coax.
-    # Next, we model the pin contact as a contact resistance.
-    # Finally, we cascade the -two-port network of the radial waveguide, the two-port network of the serires inductance, the two-port network of the micro coax, and the one-port network of the pin contact.
-    # We then convert the one-port network that represents this cascade as a series impedance, which is considered to be the impedance between the faces of the female and male pin.
-    # We convert the series impedance into effective resistance and inductance per unit length, them combine these with the usual distributed circuit parameters of coax to come up with a model of the pin gap that includes the inner structure of the female connector.
-    # Next, we adjust the pin recession of the half connector model by cascading a model of a pin gap that makes up the difference between the ideal pin gap and the specified pin recession.
     
     # # Data for debugging for 2.4 mm connector
     # freq = rf.Frequency(1, 50, 50, 'GHz') # typical frequency list
