@@ -19,6 +19,7 @@ Created on Fri Aug 30 09:47:33 2024
 # v6 - Incorporate series capacitance of the pin gap
 # v6.1 - Add support for MUFmeas uncertianty propagation
 # v7 - Improve capacitance model and add lumped-inductance models
+# v8 - Female inner chamfer (1e) modeled as a full L+C coaxial taper; bore reverted to hl
 
 
 # Recomended functions for modeling half connectors
@@ -558,16 +559,36 @@ def connector_full_female_slotless_with_cap_v2(
         pg, # meters, pin gap is the distance between center conductor pin faces
         )
     
-    # Compute the lumped-element inductances between the radial slot and the female bore between the pin faces
+    # Transition inductance (1d) + male inner chamfer (2c) stay lumped (screened, inductance-only).
+    # The female inner chamfer (1e) is NO LONGER lumped here -- it becomes taper_fi below.
     L_corner = inductance_coax_taper(pd/2,pd/2,dh/2,dh/2,pg) # in the pin gap, there is magnetic field between the face of the male pin and face of the female collet bore hole.
-    L_chamfer_fi = inductance_coax_taper(dh/2,dh/2,dh/2,dh/2+fi,fi) # the female inner chamfer adds inductance by creating space for magnetic fields
     L_chamfer_mi = -inductance_coax_taper(pd/2,pd/2,dh/2,dh/2+mi,mi)  # the male inner chamfer removes inductance by taking up space that would otherwise be filled with magnetic fields
-    L_combo = L_corner+L_chamfer_fi+L_chamfer_mi
+    L_combo = L_corner + L_chamfer_mi
     
     # Turn the lumped element inductances into series impedance network models
     model_corner = rf.Circuit.SeriesImpedance(freq, 1j*freq.w*L_combo, 'series_impedance', z0=50)
     
-    # Build a model for the female inner bore
+    # Female inner chamfer (1e): full coaxial taper carrying BOTH L and C.
+    # It is a well-defined coaxial region (pin inside the tapered bore wall), so the
+    # transverse E field is confined and capacitance must be assigned. Outer diameter
+    # tapers from dh+2*fi (wide opening, facing the pin gap) to dh (matching the bore).
+    taper_fi = rf.taper.Linear(
+        med=Coaxial,
+        param='Dout',
+        start=dh+2*fi,
+        stop=dh,
+        length=fi,
+        n_sections=max(int(np.ceil(fi/1E-6)),1),  # one segment per micron, min one
+        med_kw={'frequency': freq,
+                'z0_port': 50,
+                'Dint': pd,
+                'epsilon_r': 1,
+                'tan_delta': 0,
+                'sigma': 1e+99}
+        ).network
+    
+    # Build a model for the female inner bore (now over hl only; the chamfer length fi
+    # is carried by taper_fi above, not absorbed into the bore).
     coax_micro = Coaxial( # This coax is inside the female collet.
         frequency=freq, 
         z0_port=50, 
@@ -576,16 +597,13 @@ def connector_full_female_slotless_with_cap_v2(
         epsilon_r=1, 
         tan_delta=0, 
         sigma=1e+99) 
-    model_hl = coax_micro.line(hl+fi, unit='m') # This tiny piece of coax is so cute.
-    
-    # Sanity check
-    # L_eff_bore = (-1/model_hl.y[:,0,1])/(1j*freq.w) # this looks about right
+    model_hl = coax_micro.line(hl, unit='m')
     
     # Build a model for the contact resistance
     model_rc = coax_micro.resistor(rc) ** coax_micro.short()
     
-    # Cascade everything together
-    model_cascaded = model_slot ** model_corner ** model_hl ** model_rc # The first three are two-port networks, but the last one is a one-port network, so the whole thing forms a one-port network
+    # Cascade: slot -> transition inductance (1d) -> inner chamfer taper (1e) -> bore (1f) -> contact (1g)
+    model_cascaded = model_slot ** model_corner ** taper_fi ** model_hl ** model_rc
     
     # Convert the one-port into a series impedance
     Z = rf.Circuit.SeriesImpedance(freq, model_cascaded.z[:,0,0], 'series_impedance', z0=50) # The shunt impedance of the one-port network is a series impedance in the connector
@@ -847,15 +865,32 @@ def connector_half_female_slotless_v2(
         z0_port=50,
         )
     
-    # Compute the lumped-element inductances between the radial slot and the female bore between the pin faces
+    # Transition inductance (1d) between the radial slot and the bore stays lumped
+    # (screened region, no capacitance assigned).
     L_corner = inductance_coax_taper(pd/2,pd/2,dh/2,dh/2,pg_ideal)
-    L_chamfer = inductance_coax_taper(dh/2,dh/2,dh/2,dh/2+fi,fi)
-    L_combo = L_corner+L_chamfer
+    model_corner = rf.Circuit.SeriesImpedance(freq, 1j*freq.w*L_corner, 'series_impedance', z0=50)
     
-    # Turn the lumped element inductances into series impedance network models
-    model_corner = rf.Circuit.SeriesImpedance(freq, 1j*freq.w*L_combo, 'series_impedance', z0=50)
+    # Female inner chamfer (1e): full coaxial taper carrying BOTH L and C.
+    # It is a well-defined coaxial region (pin inside the tapered bore wall), so the
+    # transverse E field is confined and capacitance must be assigned. Outer diameter
+    # tapers from dh+2*fi (wide opening, facing the pin gap) to dh (matching the bore).
+    taper_fi = rf.taper.Linear(
+        med=Coaxial,
+        param='Dout',
+        start=dh+2*fi,
+        stop=dh,
+        length=fi,
+        n_sections=max(int(np.ceil(fi/1E-6)),1),  # one segment per micron, min one
+        med_kw={'frequency': freq,
+                'z0_port': 50,
+                'Dint': pd,
+                'epsilon_r': 1,
+                'tan_delta': 0,
+                'sigma': 1e+99}
+        ).network
     
-    # Build a model for the female inner bore
+    # Build a model for the female inner bore (now over hl only; the chamfer length fi
+    # is carried by taper_fi above, not absorbed into the bore).
     coax_micro = Coaxial( # This coax is inside the female collet.
         frequency=freq, 
         z0_port=50, 
@@ -864,16 +899,13 @@ def connector_half_female_slotless_v2(
         epsilon_r=1, 
         tan_delta=0, 
         sigma=1e+99) 
-    model_hl = coax_micro.line(hl+fi, unit='m') # This tiny piece of coax is so cute.
-    
-    # Sanity check
-    # L_eff_bore = (-1/model_hl.y[:,0,1])/(1j*freq.w) # this looks about right
+    model_hl = coax_micro.line(hl, unit='m')
     
     # Build a model for the contact resistance
     model_rc = coax_micro.resistor(rc) ** coax_micro.short()
     
-    # Cascade everything together
-    model_cascaded = model_slot ** model_corner ** model_hl ** model_rc # The first three are two-port networks, but the last one is a one-port network, so the whole thing forms a one-port network
+    # Cascade: slot -> transition inductance (1d) -> inner chamfer taper (1e) -> bore (1f) -> contact (1g)
+    model_cascaded = model_slot ** model_corner ** taper_fi ** model_hl ** model_rc
     
     # Convert the one-port into a series impedance
     Z = rf.Circuit.SeriesImpedance(freq, model_cascaded.z[:,0,0], 'series_impedance', z0=50) # The shunt impedance of the one-port network is a series impedance in the connector
@@ -953,6 +985,3 @@ def connector_half_female_slotless_v2(
         
     # That's all folks
     return half_connector # 2-port scikit-rf network object
-   
-
-

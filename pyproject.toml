@@ -3,9 +3,9 @@ requires = ["setuptools>=80", "setuptools-scm[simple]>=8"]
 build-backend = "setuptools.build_meta"
 
 [tool.setuptools.packages.find]
-where = ["src"]  # list of folders that contain the packages (["."] by default)
-include = ["rmellipse*"]  # package names should match these glob patterns (["*"] by default)
-exclude = [""]  # exclude packages matching these glob patterns (empty by default)
+where = ["src"]
+include = ["rmellipse*", "connector_effects_models*"]
+exclude = []
 namespaces = false
 
 
