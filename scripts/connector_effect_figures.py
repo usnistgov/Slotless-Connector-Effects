@@ -66,7 +66,7 @@ NOM_MALE = {
 UNC_MALE = {
     'do': 1e-6, 'di': 1e-6,
     'mo': 5e-6, 'mi': 5e-6,
-    'pd': 1e-6, 'pr': 1.5e-6,
+    'pd': 1e-6, 'pr': 1.7e-6,
 }
 
 FEMALE_PARAMS_ORDER = ['do', 'di', 'fo', 'fi', 'hl', 'dh', 'pd', 'pg_ideal', 'pr']
@@ -596,9 +596,55 @@ for panel_idx, ((ylabel, si, sj, kind, suffix),
 
 print('  Figure C done.')
 
+# Save Fig A/B/C networks as Touchstone .s2p files
+SP_OUT_DIR = r'K:\672-01\Impedance Research\Cameron\Proof Of Concept\ChrisHalfConnectorIdea'
+os.makedirs(SP_OUT_DIR, exist_ok=True)
 
-# Table II
-print('\n── Table II: Worst-Case Absolute Deviations vs. FEM, above 10 GHz ──')
+# Recompute the full connector with 30 um pin gap (pg = 30e-6),
+# all other parameters matching the Fig A analytic full model.
+net_full_ana_pg30 = connector_full_female_slotless_with_cap_v2(
+    freq=FREQ_FULL,
+    do=NOM['do'],  di=NOM['di'],
+    fo=NOM['fo'],  fi=NOM['fi'],
+    dh=NOM['dh'],  hl=NOM['hl'],
+    rc=RC,         pd=NOM['pd'],
+    mo=NOM['mo'],  mi=NOM['mi'],
+    pg=30e-6,
+    orientation=1, zero_length=False,
+)
+
+# Recompute the halves with 15 um pin recession (pr = 15e-6),
+# all other parameters matching the Fig B / Fig C models.
+net_male_half_pr15 = connector_half_male_v1(
+    freq=FREQ_HALF,
+    do=NOM_MALE['do'], di=NOM_MALE['di'],
+    mo=NOM_MALE['mo'], mi=NOM_MALE['mi'],
+    pd=NOM_MALE['pd'], pr=15e-6,
+    orientation=1, zero_length=False,
+)
+net_female_half_pr15 = connector_half_female_slotless_v2(
+    freq=FREQ_HALF,
+    do=NOM_FEMALE['do'],       di=NOM_FEMALE['di'],
+    fo=NOM_FEMALE['fo'],       fi=NOM_FEMALE['fi'],
+    dh=NOM_FEMALE['dh'],       hl=NOM_FEMALE['hl'],
+    rc=RC,
+    pd=NOM_FEMALE['pd'],       pg_ideal=NOM_FEMALE['pg_ideal'],
+    pr=15e-6,
+    orientation=1, zero_length=False,
+)
+
+_sp_exports = [
+    (net_full_ana_pg30,     'figA_full_connector'),  # Fig A: analytic full connector, pg=30um
+    (net_male_half_pr15,    'figB_male_half'),        # Fig B: analytic male half, pr=15um
+    (net_female_half_pr15,  'figC_female_half'),      # Fig C: analytic female half, pr=15um
+]
+
+for _net, _stem in _sp_exports:
+    _path = os.path.join(SP_OUT_DIR, _stem + '.s2p')
+    _net.write_touchstone(_path)
+    print(f'  s2p saved: {_path}')
+
+
 
 TABLE_II_FMIN_GHZ = 10.0
 _TABLE_II_VERDICT_DEFAULT = 'Pass'

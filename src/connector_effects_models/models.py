@@ -732,7 +732,7 @@ def connector_half_male_v1(
         diameter_inner_conductor = di, # meters, inner conductor diameter
         diameter_pin = pd, # meters, pin diameter
         length_chamfer = mi, # meters, male inner conductor chamfer length
-        zero_length = True, # We are going to model the full length of the pin gap next, so we don't want the length of the taper here.
+        zero_length = False, # We are going to model the full length of the pin gap next, so we don't want the length of the taper here.
         )
     
     # Sanity check - it should look like an inductance-only model when zero-length is true for the inner chamfer
@@ -744,7 +744,7 @@ def connector_half_male_v1(
         diameter_outer_conductor = do, # meters, outer conductor diameter
         diameter_inner_conductor = di, # meters, inner conductor diameter
         diameter_pin = pd, # meters, pin diameter
-        pin_gap=pr, # meters, difference between specified pin recession and the ideal pin gap
+        pin_gap=pr-mi, # meters, difference between specified pin recession and the ideal pin gap
         )
     
     # # Look at the S-parameters
@@ -867,8 +867,14 @@ def connector_half_female_slotless_v2(
     
     # Transition inductance (1d) between the radial slot and the bore stays lumped
     # (screened region, no capacitance assigned).
-    L_corner = inductance_coax_taper(pd/2,pd/2,dh/2,dh/2,pg_ideal)
-    model_corner = rf.Circuit.SeriesImpedance(freq, 1j*freq.w*L_corner, 'series_impedance', z0=50)
+    coax_pinbore = Coaxial(frequency=freq, z0_port=50, Dint=pd, Dout=dh,
+                       epsilon_r=1, tan_delta=0, sigma=1e+99)
+
+    model_corner = DistributedCircuit(
+        frequency=freq, z0_port=50,
+        C=coax_pinbore.C*1e-6,   # C approx 0 keeps the line well-conditioned
+        L=coax_pinbore.L, R=0, G=0,
+    ).line(pg_ideal, unit='m')
     
     # Female inner chamfer (1e): full coaxial taper carrying BOTH L and C.
     # It is a well-defined coaxial region (pin inside the tapered bore wall), so the
