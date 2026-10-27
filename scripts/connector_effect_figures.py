@@ -5,17 +5,24 @@ generate_new_figs.py
 Generates comparison figures as individual single-panel PDFs (|S11|, angle S11,
 |S21|, angle S21) with accompanying CSV files in NIST figure-data format.
 
-Fig A  Full connector comparison (IEEE 287, analytic, cascaded halves, FEM)
 Fig B  Male half-connector comparison (FEM vs analytic)
 Fig C  Female half-connector comparison (FEM vs analytic)
 Fig D  Male half-connector sensitivity analysis (RMEllipse)
 Fig E  Male half-connector Monte Carlo (RMEllipse)
 Fig F  Female half-connector sensitivity analysis (RMEllipse)
 Fig G  Female half-connector Monte Carlo (RMEllipse)
+Fig H  Pin-gap validity: worst-case EVM vs. female pin recession (pf),
+       FEM cascaded halves vs. analytic cascaded halves, both referenced
+       to the same FEM mated pair at pg = 30 um
+Fig I  Male half-connector worst-case EVM vs. pin recession (pm)
+Fig J  Female half-connector worst-case EVM vs. pin recession (pf)
+Fig K  Female half-connector in-band resonance vs. pin recession (FEM)
 """
 
 import csv
 import os
+import glob
+import re
 import numpy as np
 import skrf as rf
 import matplotlib
@@ -25,10 +32,8 @@ import matplotlib.ticker as ticker
 import matplotlib.patches as mpatches
 from matplotlib.lines import Line2D
 from scipy.interpolate import interp1d
-from scipy.signal import savgol_filter
 
 from connector_effects_models.models import (
-    connector_full_female_slotless_with_cap_v2,
     connector_half_male_v1,
     connector_half_female_slotless_v2,
 )
@@ -49,7 +54,6 @@ NOM = {
     'dh': 530e-6,   'hl': 150e-6,
     'pd': 511e-6,
     'mo': 15e-6,    'mi': 15e-6,
-    'pg': 15e-6,
     'pm': 15e-6,
     'pf': 15e-6,
     'pg_ideal': 30e-6,
@@ -86,12 +90,14 @@ UNC_FEMALE = {
     'pr': 1.7e-6,
 }
 
-FA_MIN, FA_MAX, FA_N = 0.1, 50.0, 1024
-fc_full   = np.linspace(FA_MIN, FA_MAX, FA_N)
-FREQ_FULL = rf.Frequency(FA_MIN, FA_MAX, FA_N, 'GHz')
-
+# Frequency grid for the half-connector figures (B-G, I-K)
 FREQ_HALF    = rf.Frequency(0.1, 50.0, 1024, 'GHz')
 f_half_GHz   = FREQ_HALF.f * 1e-9
+
+# Frequency grid for the cascaded-halves pin-gap validity analysis (Fig H)
+FC_MIN, FC_MAX, FC_N = 0.1, 50.0, 1024
+f_casc_GHz = np.linspace(FC_MIN, FC_MAX, FC_N)
+FREQ_CASC  = rf.Frequency(FC_MIN, FC_MAX, FC_N, 'GHz')
 
 plt.rcParams.update({
     'font.family'         : 'serif',
@@ -133,17 +139,19 @@ plt.rcParams.update({
 
 FIG_W_1COL = 3.5
 PANEL_H    = 1.8
-_LEFT   = 0.175
-_RIGHT  = 0.97
-_TOP    = 0.94
-_BOTTOM = 0.22
+_LEFT   = 0.25
+_RIGHT  = 0.93
+_TOP    = 0.90
+_BOTTOM = 0.27
 
 C_FEM     = '#1f77b4'
 C_ANA     = '#2ca02c'
-C_CASCADE = '#9467bd'
-C_IEEE    = '#7f7f7f'
 C_MC      = '#d62728'
 C_RSS     = '#000000'
+
+# Pass/fail marker fills (green = meets criterion, red = fails).
+C_PASS = C_ANA
+C_FAIL = C_MC
 
 MALE_PARAM_COLORS = {
     'do': '#17becf', 'di': '#bcbd22',
@@ -233,14 +241,6 @@ def net_to_grid(net, f_out_GHz):
     return interp_s_array(net.frequency.f * 1e-9, net.s, f_out_GHz)
 
 
-def interp_real_smooth(f_in, y_in, f_out, window=31, polyorder=3):
-    yo = interp1d(f_in, y_in, kind='linear',
-                  bounds_error=False, fill_value='extrapolate')(f_out)
-    wl = max(window, polyorder + 2)
-    wl = wl if wl % 2 else wl + 1
-    return savgol_filter(yo, window_length=wl, polyorder=polyorder)
-
-
 def _s_to_t(S):
     T = np.zeros_like(S)
     S21 = S[:, 1, 0]
@@ -282,6 +282,17 @@ def style_ax(ax, f_min, f_max):
     ax.xaxis.set_minor_locator(ticker.AutoMinorLocator(5))
     ax.yaxis.set_minor_locator(ticker.AutoMinorLocator(4))
     ax.set_xlabel('Frequency (GHz)')
+
+
+def style_mag_yaxis_unity(ax):
+    ax.yaxis.get_major_formatter().set_useOffset(False)
+    ax.ticklabel_format(axis='y', style='plain', useOffset=False)
+    ymin, _ = ax.get_ylim()
+    ax.set_ylim(ymin, 1.0)
+    # The full 6-decimal tick labels needed to show unity without offset
+    # notation (e.g. "0.999995") are wider than default labels; widen the
+    # left margin just for this panel so the axis title is not clipped.
+    ax.figure.subplots_adjust(left=0.25)
 
 
 def save_fig(fig, stem):
@@ -347,62 +358,11 @@ def _qty_da(da, si, sj, kind):
 
 print('\nLoading reference data...')
 
-fem_full_net = load_sp(DATA_DIR, '15umFullSim.s2p', required=True)
-S_fem_full   = net_to_grid(fem_full_net, fc_full)
-
 fem_male_net   = load_sp(DATA_DIR, 'Slotless v3 XY_Male15um.s2p',   required=False)
 fem_female_net = load_sp(DATA_DIR, 'Slotless v3 XY_Female15um.s2p', required=False)
 
 S_fem_male_half   = net_to_grid(fem_male_net,   f_half_GHz) if fem_male_net   else None
 S_fem_female_half = net_to_grid(fem_female_net, f_half_GHz) if fem_female_net else None
-
-print('  Loading IEEE 287 digitised data...')
-_d11m = np.loadtxt(os.path.join(DATA_DIR, '2.4LinMagS11.txt'))
-_d21m = np.loadtxt(os.path.join(DATA_DIR, '2.4LinMagS21.txt'))
-_d11p = np.loadtxt(os.path.join(DATA_DIR, '2.4PhaseS11.txt'))
-_d21p = np.loadtxt(os.path.join(DATA_DIR, '2.4PhaseS21.txt'))
-
-ieee_s11m = interp_real_smooth(_d11m[:, 0], _d11m[:, 1], fc_full)
-ieee_s21m = interp_real_smooth(_d21m[:, 0], _d21m[:, 1], fc_full)
-ieee_s11p = interp_real_smooth(_d11p[:, 0], _d11p[:, 1], fc_full)
-ieee_s21p = interp_real_smooth(_d21p[:, 0], _d21p[:, 1], fc_full)
-
-print('\nComputing analytic full connector...')
-net_full_ana = connector_full_female_slotless_with_cap_v2(
-    freq=FREQ_FULL,
-    do=NOM['do'],  di=NOM['di'],
-    fo=NOM['fo'],  fi=NOM['fi'],
-    dh=NOM['dh'],  hl=NOM['hl'],
-    rc=RC,         pd=NOM['pd'],
-    mo=NOM['mo'],  mi=NOM['mi'],
-    pg=15e-6,
-    orientation=1, zero_length=False,
-)
-S_full_ana = net_full_ana.s
-
-print('Computing analytic male half connector (full-freq grid)...')
-net_male_full = connector_half_male_v1(
-    freq=FREQ_FULL,
-    do=NOM['do'],  di=NOM['di'],
-    mo=NOM['mo'],  mi=NOM['mi'],
-    pd=NOM['pd'],  pr=7.5e-6,
-    orientation=2, zero_length=False,
-)
-
-print('Computing analytic female half connector (full-freq grid)...')
-net_female_full = connector_half_female_slotless_v2(
-    freq=FREQ_FULL,
-    do=NOM['do'],  di=NOM['di'],
-    fo=NOM['fo'],  fi=NOM['fi'],
-    dh=NOM['dh'],  hl=NOM['hl'],
-    rc=RC,         pd=NOM['pd'],
-    pg_ideal=15e-6,
-    pr=7.5e-6,
-    orientation=1, zero_length=False,
-)
-
-print('Cascading half connectors via T-matrix...')
-S_cascaded = cascade_s_arrays(net_female_full.s, net_male_full.s)
 
 print('Computing half connectors on half-frequency grid...')
 net_male_half = connector_half_male_v1(
@@ -427,70 +387,6 @@ S_male_half   = net_male_half.s
 S_female_half = net_female_half.s
 
 
-# Figure A
-print('\n── Figure A: Full Connector Comparison ──')
-
-figA_panels = [
-    (r'$|S_{11}|$ (linear)',   's11mag',   0, 0, 'mag',
-     ieee_s11m, np.abs(S_fem_full[:, 0, 0]),
-     np.abs(S_full_ana[:, 0, 0]), np.abs(S_cascaded[:, 0, 0])),
-
-    (r'$\angle S_{11}$ (deg)', 's11phase', 0, 0, 'phase',
-     ieee_s11p, np.angle(S_fem_full[:, 0, 0], deg=True),
-     np.angle(S_full_ana[:, 0, 0], deg=True), np.angle(S_cascaded[:, 0, 0], deg=True)),
-
-    (r'$|S_{21}|$ (linear)',   's21mag',   1, 0, 'mag',
-     ieee_s21m, np.abs(S_fem_full[:, 1, 0]),
-     np.abs(S_full_ana[:, 1, 0]), np.abs(S_cascaded[:, 1, 0])),
-
-    (r'$\angle S_{21}$ (deg)', 's21phase', 1, 0, 'phase',
-     ieee_s21p, np.angle(S_fem_full[:, 1, 0], deg=True),
-     np.angle(S_full_ana[:, 1, 0], deg=True), np.angle(S_cascaded[:, 1, 0], deg=True)),
-]
-
-_figA_csv_meta = [
-    ('s11mag',   'S11 magnitude', 'linear'),
-    ('s11phase', 'S11 phase',     'deg'),
-    ('s21mag',   'S21 magnitude', 'linear'),
-    ('s21phase', 'S21 phase',     'deg'),
-]
-
-for panel_idx, (
-        (ylabel, suffix, si, sj, kind, y_ieee, y_fem, y_ana, y_cascade),
-        (_, qty_name, unit_str)
-) in enumerate(zip(figA_panels, _figA_csv_meta)):
-
-    fig, ax = make_single_fig()
-    ax.plot(fc_full, y_ieee,    color=C_IEEE,    ls=(0, (3, 1, 1, 1, 1, 1)),
-            lw=1.1, label='IEEE 287',              zorder=2)
-    ax.plot(fc_full, y_ana,     color=C_ANA,     ls='--',
-            lw=1.3, label='Analytic full',         zorder=3)
-    ax.plot(fc_full, y_cascade, color=C_CASCADE, ls=':',
-            lw=1.3, label='Analytic halves casc.', zorder=4)
-    ax.plot(fc_full, y_fem,     color=C_FEM,     ls='-',
-            lw=1.5, label='FEM',                   zorder=5)
-    ax.set_ylabel(ylabel)
-    style_ax(ax, FA_MIN, FA_MAX)
-    if panel_idx == 0:
-        ax.legend(loc='upper left', frameon=True, fontsize=7.5,
-                  handlelength=2.2, borderpad=0.5, labelspacing=0.3)
-    save_fig(fig, f'figA_full_connector_{suffix}')
-
-    write_csv(
-        filepath=os.path.join(RESULTS_DIR, f'FigureA_full_connector_{suffix}.csv'),
-        header_row=[
-            'Frequency (GHz)',
-            f'{qty_name} IEEE 287 ({unit_str})',
-            f'{qty_name} analytic full connector ({unit_str})',
-            f'{qty_name} analytic halves cascaded ({unit_str})',
-            f'{qty_name} FEM ({unit_str})',
-        ],
-        data_columns=[fc_full, y_ieee, y_ana, y_cascade, y_fem],
-    )
-
-print('  Figure A done.')
-
-
 # Figure B
 print('\n── Figure B: Male Half-Connector Comparison ──')
 
@@ -501,10 +397,6 @@ _figB_csv_meta = [
     ('s21phase', 'S21 phase',     'deg'),
 ]
 
-# Optional per-panel y-axis overrides for Figure B, keyed by file suffix.
-# This only clips the displayed plot range -- the full data is still
-# written out to the CSV. Used here to keep the S11 phase panel from
-# being dominated by the low-frequency dip near the start of the band.
 FIGB_YLIM_OVERRIDES = {
     's11phase': (85.0, 91.0),
 }
@@ -522,6 +414,8 @@ for panel_idx, ((ylabel, si, sj, kind, suffix),
         ax.plot(f_half_GHz, y_fem, color=C_FEM, ls='--', lw=1.3, label='FEM')
     ax.set_ylabel(ylabel)
     style_ax(ax, f_half_GHz[0], f_half_GHz[-1])
+    if suffix == 's21mag':
+        style_mag_yaxis_unity(ax)
     if suffix in FIGB_YLIM_OVERRIDES:
         ax.set_ylim(*FIGB_YLIM_OVERRIDES[suffix])
     if panel_idx == 0:
@@ -572,6 +466,8 @@ for panel_idx, ((ylabel, si, sj, kind, suffix),
         ax.plot(f_half_GHz, y_fem, color=C_FEM, ls='--', lw=1.3, label='FEM')
     ax.set_ylabel(ylabel)
     style_ax(ax, f_half_GHz[0], f_half_GHz[-1])
+    if suffix == 's21mag':
+        style_mag_yaxis_unity(ax)
     if panel_idx == 0:
         ax.legend(loc='upper left', frameon=True, fontsize=7.5,
                   handlelength=2.0, borderpad=0.5, labelspacing=0.3)
@@ -596,22 +492,10 @@ for panel_idx, ((ylabel, si, sj, kind, suffix),
 
 print('  Figure C done.')
 
-# Save Fig A/B/C networks as Touchstone .s2p files
+
+# Save Fig B/C networks as Touchstone .s2p files
 SP_OUT_DIR = r'K:\672-01\Impedance Research\Cameron\Proof Of Concept\ChrisHalfConnectorIdea'
 os.makedirs(SP_OUT_DIR, exist_ok=True)
-
-# Recompute the full connector with 30 um pin gap (pg = 30e-6),
-# all other parameters matching the Fig A analytic full model.
-net_full_ana_pg30 = connector_full_female_slotless_with_cap_v2(
-    freq=FREQ_FULL,
-    do=NOM['do'],  di=NOM['di'],
-    fo=NOM['fo'],  fi=NOM['fi'],
-    dh=NOM['dh'],  hl=NOM['hl'],
-    rc=RC,         pd=NOM['pd'],
-    mo=NOM['mo'],  mi=NOM['mi'],
-    pg=30e-6,
-    orientation=1, zero_length=False,
-)
 
 # Recompute the halves with 15 um pin recession (pr = 15e-6),
 # all other parameters matching the Fig B / Fig C models.
@@ -634,7 +518,6 @@ net_female_half_pr15 = connector_half_female_slotless_v2(
 )
 
 _sp_exports = [
-    (net_full_ana_pg30,     'figA_full_connector'),  # Fig A: analytic full connector, pg=30um
     (net_male_half_pr15,    'figB_male_half'),        # Fig B: analytic male half, pr=15um
     (net_female_half_pr15,  'figC_female_half'),      # Fig C: analytic female half, pr=15um
 ]
@@ -643,7 +526,6 @@ for _net, _stem in _sp_exports:
     _path = os.path.join(SP_OUT_DIR, _stem + '.s2p')
     _net.write_touchstone(_path)
     print(f'  s2p saved: {_path}')
-
 
 
 TABLE_II_FMIN_GHZ = 10.0
@@ -670,7 +552,6 @@ def worst_case_deviation(S_ana, S_fem, freq_GHz, si, sj, kind, fmin=TABLE_II_FMI
 
 
 TABLE_II_CONFIGS = [
-    ('Full Connector',        S_full_ana,    S_fem_full,        fc_full),
     ('Male Half Connector',   S_male_half,   S_fem_male_half,   f_half_GHz),
     ('Female Half Connector', S_female_half, S_fem_female_half, f_half_GHz),
 ]
@@ -727,6 +608,180 @@ with open(table_ii_csv_path, 'w', newline='', encoding='utf-8') as fh:
 print(f'  Table II CSV saved: {os.path.basename(table_ii_csv_path)}')
 
 print('  Table II done.')
+
+
+# Figures I (male) and J (female): half-connector worst-case EVM vs.
+# pin recession. For each recession value the analytic half connector is
+# differenced against the FEM half connector at that same recession, and
+# the worst-case complex EVM over frequency is taken:
+#       V_S11 = max_f |S11_ana - S11_fem|,
+#       V_S21 = max_f |S21_ana - S21_fem|.
+# FEM half data are auto-discovered from DATA_DIR by glob; the recession
+# (um) is parsed from each filename.
+print('\n\u2500\u2500 Figures I & J: Half-Connector EVM vs Pin Recession \u2500\u2500')
+
+FIG_IJ_EVM_THRESH = 1e-3      # acceptance line (Table II criterion)
+FIG_IJ_FMIN_GHZ   = 0.0       # worst-case taken over f >= this (0 = entire band;
+                              # set 10.0 to match the Table II band)
+FIG_IJ_PG_TOTAL   = NOM['pg_ideal']   # 30 um total gap: pm = PG_TOTAL - pf (Fig J top axis)
+
+
+def _figIJ_worst_case_evm(S_a, S_b, freq_GHz, fmin_GHz):
+    band = freq_GHz >= fmin_GHz
+    v11 = np.abs(S_a[:, 0, 0] - S_b[:, 0, 0])
+    v21 = np.abs(S_a[:, 1, 0] - S_b[:, 1, 0])
+    return float(np.max(v11[band])), float(np.max(v21[band]))
+
+
+def _figIJ_parse_um(fname, tag):
+    """Parse the recession value (um) from e.g.
+    'Slotless v3 XY_Male15um.s2p' -> 15.0 (tag = 'Male' or 'Female')."""
+    m = re.search(tag + r'[_ ]?(\d+(?:\.\d+)?)\s*um', fname)
+    return float(m.group(1)) if m else None
+
+
+def _analytic_male_half_S(pm):
+    net = connector_half_male_v1(
+        freq=FREQ_HALF,
+        do=NOM_MALE['do'], di=NOM_MALE['di'],
+        mo=NOM_MALE['mo'], mi=NOM_MALE['mi'],
+        pd=NOM_MALE['pd'], pr=pm,
+        orientation=1, zero_length=False,
+    )
+    return net.s
+
+
+def _analytic_female_half_S(pf):
+    net = connector_half_female_slotless_v2(
+        freq=FREQ_HALF,
+        do=NOM_FEMALE['do'], di=NOM_FEMALE['di'],
+        fo=NOM_FEMALE['fo'], fi=NOM_FEMALE['fi'],
+        dh=NOM_FEMALE['dh'], hl=NOM_FEMALE['hl'],
+        rc=RC, pd=NOM_FEMALE['pd'],
+        pg_ideal=NOM_FEMALE['pg_ideal'], pr=pf,
+        orientation=1, zero_length=False,
+    )
+    return net.s
+
+
+# (letter, sex tag, FEM glob, filename tag, recession symbol, x-label, analytic fn)
+_figIJ_configs = [
+    ('I', 'male',   'Slotless v3 XY_Male*um.s2p',   'Male',   'pm',
+     'Male pin recession pm (\u00b5m)',   _analytic_male_half_S),
+    ('J', 'female', 'Slotless v3 XY_Female*um.s2p', 'Female', 'pf',
+     'Female pin recession pf (\u00b5m)', _analytic_female_half_S),
+]
+
+for fig_letter, sex_tag, fem_glob, fname_tag, pr_sym, xlabel, analytic_fn in \
+        _figIJ_configs:
+
+    fem_paths = sorted(glob.glob(os.path.join(DATA_DIR, fem_glob)))
+    rows = []   # (pr_um, V_S11, V_S21)
+    for fpath in fem_paths:
+        fname = os.path.basename(fpath)
+        pr_um = _figIJ_parse_um(fname, fname_tag)
+        if pr_um is None:
+            print(f'  WARNING: could not parse recession from {fname}, skipping')
+            continue
+        S_fem = net_to_grid(rf.Network(fpath), f_half_GHz)
+        S_ana = analytic_fn(pr_um * 1e-6)
+        v11, v21 = _figIJ_worst_case_evm(S_ana, S_fem, f_half_GHz, FIG_IJ_FMIN_GHZ)
+        rows.append((pr_um, v11, v21))
+        print(f'  {sex_tag:6s} {pr_sym}={pr_um:g} um  '
+              f'|dS11|={v11:.3e}  |dS21|={v21:.3e}')
+    rows.sort(key=lambda r: r[0])
+
+    if not rows:
+        print(f'  WARNING: no FEM {sex_tag} half files matched {fem_glob!r} in '
+              f'{DATA_DIR!r}; skipping Figure {fig_letter}.')
+        continue
+
+    pr_arr  = np.array([r[0] for r in rows])
+    v11_arr = np.array([r[1] for r in rows])
+    v21_arr = np.array([r[2] for r in rows])
+
+    # (ylabel, V array, file suffix, csv qty name)
+    _figIJ_panels = [
+        (r'Worst-case $\mathcal{V}_{S_{11}}$', v11_arr, 's11', 'V_S11'),
+        (r'Worst-case $\mathcal{V}_{S_{21}}$', v21_arr, 's21', 'V_S21'),
+    ]
+
+    figIJ_legend_handles = [
+        Line2D([0], [0], color=C_ANA, ls='-', marker='o', ms=5,
+               mfc='0.85', mec='k', mew=0.5, label='Analytic vs FEM'),
+        Line2D([0], [0], color='none', marker='o', ms=6,
+               mfc=C_PASS, mec='k', mew=0.5, label=r'Meets $\mathcal{V}<10^{-3}$'),
+        Line2D([0], [0], color='none', marker='o', ms=6,
+               mfc=C_FAIL, mec='k', mew=0.5, label=r'Fails $\mathcal{V}<10^{-3}$'),
+    ]
+
+    print(f'  Figure {fig_letter}: {sex_tag} half-connector EVM vs {pr_sym}')
+
+    for panel_idx, (ylabel, v_arr, suffix, qty_name) in enumerate(_figIJ_panels):
+
+        fig, ax = make_single_fig()
+        # Fig J (female) carries a secondary x-axis (male pin recession)
+        # above the main axes, as in Fig H; make room for its labels.
+        _top_axis = (sex_tag == 'female')
+        if _top_axis:
+            fig.subplots_adjust(top=0.78)
+        ax.set_yscale('log')
+
+        # connecting line + pass/fail markers
+        if pr_arr.size > 1:
+            ax.plot(pr_arr, v_arr, color=C_ANA, ls='-', lw=1.3, zorder=3)
+        ok = v_arr < FIG_IJ_EVM_THRESH
+        ax.plot(pr_arr[ok],  v_arr[ok],  ls='none', marker='o', ms=5.5,
+                mfc=C_PASS, mec='k', mew=0.5, zorder=6)
+        ax.plot(pr_arr[~ok], v_arr[~ok], ls='none', marker='o', ms=6.0,
+                mfc=C_FAIL, mec='k', mew=0.5, zorder=7)
+
+        # acceptance threshold
+        if _top_axis:
+            # full 0..30 um span so pf and pm = 30 - pf line up with Fig H
+            _xmax = FIG_IJ_PG_TOTAL * 1e6
+            _xlim_max = _xmax
+        else:
+            _xmax = float(pr_arr.max())
+            _xlim_max = _xmax * 1.05
+        ax.axhline(FIG_IJ_EVM_THRESH, color='k', ls=':', lw=1.0, zorder=1)
+        ax.text(0.985 * _xmax, FIG_IJ_EVM_THRESH, r'$\mathcal{V}=10^{-3}$',
+                va='bottom', ha='right', fontsize=7, color='0.25')
+
+        ax.set_xlim(0, _xlim_max)
+        ax.xaxis.set_minor_locator(ticker.AutoMinorLocator(5))
+        ax.set_xlabel(xlabel)
+        ax.set_ylabel(ylabel)
+
+        # headroom above the top marker on the log axis
+        ymin, ymax = ax.get_ylim()
+        ax.set_ylim(ymin, ymax * 2.0)
+
+        if _top_axis:
+            def _pf_to_pm(pf_val, _total_um=_xmax):
+                return _total_um - pf_val
+
+            ax_top = ax.secondary_xaxis('top', functions=(_pf_to_pm, _pf_to_pm))
+            ax_top.set_xlabel('Male pin recession pm (\u00b5m)')
+            ax_top.xaxis.set_minor_locator(ticker.AutoMinorLocator(5))
+
+        if panel_idx == 0:
+            ax.legend(handles=figIJ_legend_handles, loc='upper left',
+                      frameon=True, fontsize=7, handlelength=2.0,
+                      borderpad=0.4, labelspacing=0.3)
+
+        save_fig(fig, f'fig{fig_letter}_{sex_tag}_half_evm_vs_{pr_sym}_{suffix}')
+
+        write_csv(
+            filepath=os.path.join(
+                RESULTS_DIR,
+                f'Figure{fig_letter}_{sex_tag}_half_evm_vs_{pr_sym}_{suffix}.csv'),
+            header_row=[f'{sex_tag.capitalize()} pin recession {pr_sym} (um)',
+                        f'Worst-case {qty_name} analytic vs FEM (linear)'],
+            data_columns=[pr_arr, v_arr],
+        )
+
+print('  Figures I & J done.')
 
 
 # Male RMEllipse propagation (Figs D & E)
@@ -1103,6 +1158,201 @@ for panel_idx, ((_, si, sj, kind, suffix),
 print('  Figure G done.')
 
 
+print('\n── Figure H: Pin-Gap Validity, Worst-Case EVM vs. Female Pin Recession (pf) ──')
+
+FIGH_REF_FILE   = '30umFullSim.s2p'      # FEM mated-pair reference at pg = 30 um
+FIGH_PAIR_GLOB  = 'Female_x_Male_*.s2p'  # FEM cascaded-halves files
+FIGH_FMIN_GHZ   = 1.0
+FIGH_EVM_THRESH = 1e-3
+FIGH_PG_TOTAL   = 30e-6
+FIGH_ANALYTIC_FINE_SWEEP = True
+
+
+def _figH_parse_pf_pm_um(fname):
+    # Extract pf, pm (um) from touchstone filename
+    m = re.search(r'(\d+)umPf_(\d+)umPm', fname)
+    if not m:
+        return None, None
+    return float(m.group(1)), float(m.group(2))
+
+
+def _figH_worst_case_evm(S_a, S_b, freq_GHz, fmin_GHz):
+    band = freq_GHz >= fmin_GHz
+    v11 = np.abs(S_a[:, 0, 0] - S_b[:, 0, 0])
+    v21 = np.abs(S_a[:, 1, 0] - S_b[:, 1, 0])
+    return float(np.max(v11[band])), float(np.max(v21[band]))
+
+
+def _figH_analytic_cascade_S(pf, pm):
+    net_female = connector_half_female_slotless_v2(
+        freq=FREQ_CASC,
+        do=NOM['do'], di=NOM['di'],
+        fo=NOM['fo'], fi=NOM['fi'],
+        dh=NOM['dh'], hl=NOM['hl'],
+        rc=RC,        pd=NOM['pd'],
+        pg_ideal=NOM['pg_ideal'],
+        pr=pf,
+        orientation=1, zero_length=False,
+    )
+    net_male = connector_half_male_v1(
+        freq=FREQ_CASC,
+        do=NOM['do'], di=NOM['di'],
+        mo=NOM['mo'], mi=NOM['mi'],
+        pd=NOM['pd'], pr=pm,
+        orientation=2, zero_length=False,
+    )
+    return cascade_s_arrays(net_female.s, net_male.s)
+
+
+figH_ref_net = load_sp(DATA_DIR, FIGH_REF_FILE, required=False)
+
+fem_rows = []   # (pf_um, pm_um, V_S11, V_S21)
+ana_rows = []   # (pf_um, pm_um, V_S11, V_S21)
+
+if figH_ref_net is None:
+    print(f'  WARNING: reference {FIGH_REF_FILE} not found in '
+          f'{DATA_DIR!r}; skipping Figure H.')
+else:
+    S_figH_ref = net_to_grid(figH_ref_net, f_casc_GHz)
+
+    # FEM cascaded-halves trace
+    pair_paths = sorted(glob.glob(os.path.join(DATA_DIR, FIGH_PAIR_GLOB)))
+    for fpath in pair_paths:
+        fname = os.path.basename(fpath)
+        pf_um, pm_um = _figH_parse_pf_pm_um(fname)
+        if pf_um is None:
+            print(f'  WARNING: could not parse pf/pm from {fname}, skipping')
+            continue
+        S_pair = net_to_grid(rf.Network(fpath), f_casc_GHz)
+        v11, v21 = _figH_worst_case_evm(S_pair, S_figH_ref, f_casc_GHz, FIGH_FMIN_GHZ)
+        fem_rows.append((pf_um, pm_um, v11, v21))
+        print(f'  FEM  pf={pf_um:g} pm={pm_um:g} um  '
+              f'|dS11|={v11:.3e}  |dS21|={v21:.3e}')
+    fem_rows.sort(key=lambda r: r[0])
+
+    if not fem_rows:
+        print(f'  WARNING: no files matched {FIGH_PAIR_GLOB!r} in {DATA_DIR!r}; '
+              'FEM trace omitted.')
+
+    # Analytic cascaded-halves trace, at the same pf/pm splits
+    for pf_um, pm_um, _, _ in fem_rows:
+        S_ana = _figH_analytic_cascade_S(pf_um * 1e-6, pm_um * 1e-6)
+        v11, v21 = _figH_worst_case_evm(S_ana, S_figH_ref, f_casc_GHz, FIGH_FMIN_GHZ)
+        ana_rows.append((pf_um, pm_um, v11, v21))
+        print(f'  Ana. pf={pf_um:g} pm={pm_um:g} um  '
+              f'|dS11|={v11:.3e}  |dS21|={v21:.3e}')
+
+    # Optional fine analytic sweep across the full pf range
+    pf_fine = v11_fine = v21_fine = None
+    if FIGH_ANALYTIC_FINE_SWEEP:
+        pf_fine_um = np.arange(1.0, FIGH_PG_TOTAL * 1e6 - 1.0 + 0.5, 0.5)
+        _fine = []
+        for pf_um in pf_fine_um:
+            pm_um = FIGH_PG_TOTAL * 1e6 - pf_um
+            S_ana = _figH_analytic_cascade_S(pf_um * 1e-6, pm_um * 1e-6)
+            v11, v21 = _figH_worst_case_evm(S_ana, S_figH_ref, f_casc_GHz, FIGH_FMIN_GHZ)
+            _fine.append((pf_um, v11, v21))
+        pf_fine  = np.array([r[0] for r in _fine])
+        v11_fine = np.array([r[1] for r in _fine])
+        v21_fine = np.array([r[2] for r in _fine])
+
+    pf_fem  = np.array([r[0] for r in fem_rows])
+    pm_fem  = np.array([r[1] for r in fem_rows])
+    v11_fem = np.array([r[2] for r in fem_rows])
+    v21_fem = np.array([r[3] for r in fem_rows])
+
+    v11_ana = np.array([r[2] for r in ana_rows])
+    v21_ana = np.array([r[3] for r in ana_rows])
+
+    _xmax = FIGH_PG_TOTAL * 1e6
+
+    # (ylabel, V_fem, V_ana, V_fine, suffix, qty_name)
+    _figH_panels = [
+        (r'Worst-case $\mathcal{V}_{S_{11}}$', v11_fem, v11_ana, v11_fine,
+         's11', 'V_S11'),
+        (r'Worst-case $\mathcal{V}_{S_{21}}$', v21_fem, v21_ana, v21_fine,
+         's21', 'V_S21'),
+    ]
+
+    figH_legend_handles = [
+        Line2D([0], [0], color=C_FEM, ls='-',  marker='o', ms=5,
+               mfc='0.85', mec='k', mew=0.5, label='FEM cascaded halves'),
+        Line2D([0], [0], color=C_ANA, ls='--', marker='s', ms=5,
+               mfc='0.85', mec='k', mew=0.5, label='Analytic cascaded halves'),
+        Line2D([0], [0], color='none', marker='o', ms=6,
+               mfc=C_PASS, mec='k', mew=0.5, label=r'Meets $\mathcal{V}<10^{-3}$'),
+        Line2D([0], [0], color='none', marker='o', ms=6,
+               mfc=C_FAIL, mec='k', mew=0.5, label=r'Fails $\mathcal{V}<10^{-3}$'),
+    ]
+
+    for panel_idx, (ylabel, v_fem, v_ana, v_fine, suffix, qty_name) in enumerate(
+            _figH_panels):
+
+        fig, ax = make_single_fig()
+        # This panel carries a secondary x-axis (male pin recession) above
+        # the main axes; pull the top of the main axes down to leave room
+        # for its tick labels and title.
+        fig.subplots_adjust(top=0.78)
+        ax.set_yscale('log')
+
+        if FIGH_ANALYTIC_FINE_SWEEP and v_fine is not None:
+            ax.plot(pf_fine, v_fine, color=C_ANA, ls='--', lw=0.8,
+                    alpha=0.40, zorder=2)
+
+        if pf_fem.size:
+            ax.plot(pf_fem, v_fem, color=C_FEM, ls='-',  lw=1.3, zorder=3)
+            ax.plot(pf_fem, v_ana, color=C_ANA, ls='--', lw=1.3, zorder=4)
+
+        for pf_s, v_s, shp in ((pf_fem, v_fem, 'o'), (pf_fem, v_ana, 's')):
+            if not pf_s.size:
+                continue
+            ok = v_s < FIGH_EVM_THRESH
+            ax.plot(pf_s[ok],  v_s[ok],  ls='none', marker=shp, ms=5.5,
+                    mfc=C_PASS, mec='k', mew=0.5, zorder=6)
+            ax.plot(pf_s[~ok], v_s[~ok], ls='none', marker=shp, ms=6.0,
+                    mfc=C_FAIL, mec='k', mew=0.5, zorder=7)
+
+        # acceptance threshold
+        ax.axhline(FIGH_EVM_THRESH, color='k', ls=':', lw=1.0, zorder=1)
+        ax.text(0.985 * _xmax, FIGH_EVM_THRESH, r'$\mathcal{V}=10^{-3}$',
+                va='bottom', ha='right', fontsize=7, color='0.25')
+
+        ax.set_xlim(0, _xmax)
+        ax.xaxis.set_minor_locator(ticker.AutoMinorLocator(5))
+        ax.set_xlabel('Female pin recession pf (\u00b5m)')
+        ax.set_ylabel(ylabel)
+
+        # headroom above the top marker on the log axis
+        ymin, ymax = ax.get_ylim()
+        ax.set_ylim(ymin, ymax * 2.0)
+
+        def _pf_to_pm(pf_val, _total_um=_xmax):
+            return _total_um - pf_val
+
+        ax_top = ax.secondary_xaxis('top', functions=(_pf_to_pm, _pf_to_pm))
+        ax_top.set_xlabel('Male pin recession pm (\u00b5m)')
+        ax_top.xaxis.set_minor_locator(ticker.AutoMinorLocator(5))
+
+        if panel_idx == 0:
+            ax.legend(handles=figH_legend_handles, loc='upper right',
+                      frameon=True, fontsize=7, handlelength=2.0,
+                      borderpad=0.4, labelspacing=0.3)
+        save_fig(fig, f'figH_evm_vs_pf_{suffix}')
+
+        write_csv(
+            filepath=os.path.join(RESULTS_DIR, f'FigureH_evm_vs_pf_{suffix}.csv'),
+            header_row=[
+                'Female pin recession pf (um)',
+                'Male pin recession pm (um)',
+                f'Worst-case {qty_name} FEM cascaded halves (linear)',
+                f'Worst-case {qty_name} analytic cascaded halves (linear)',
+            ],
+            data_columns=[pf_fem, pm_fem, v_fem, v_ana],
+        )
+
+    print('  Figure H done.')
+
+
 print('\n── pg_ideal worst-case sensitivity deviations ──')
 nom_da = result_rme_female.nom
 if 'umech_id' in nom_da.dims:
@@ -1118,7 +1368,96 @@ for _, si, sj, kind, suffix in PANEL_DEFS:
     worst    = float(np.max(d))
     f_worst  = f_half_GHz[np.argmax(d)]
     unit_str = 'linear' if kind == 'mag' else 'deg'
-    print(f'  {suffix:12s}  worst-case |Δ| = {worst:.4E} ({unit_str})  at {f_worst:.2f} GHz')
+    print(f'  {suffix:12s}  worst-case |\u0394| = {worst:.4E} ({unit_str})  at {f_worst:.2f} GHz')
+
+
+
+print('\n── Figure K: Female Half-Connector In-Band Resonance vs Recession ──')
+
+_figK_fem_paths = sorted(
+    glob.glob(os.path.join(DATA_DIR, 'Slotless v3 XY_Female*um.s2p')),
+    key=lambda p: (_figIJ_parse_um(os.path.basename(p), 'Female') or 0.0),
+)
+
+_figK_rows = []   # (pf_um, S_on_half_grid)
+for _fp in _figK_fem_paths:
+    _pf_um = _figIJ_parse_um(os.path.basename(_fp), 'Female')
+    if _pf_um is None:
+        print(f'  WARNING: could not parse recession from {os.path.basename(_fp)}, skipping')
+        continue
+    _figK_rows.append((_pf_um, net_to_grid(rf.Network(_fp), f_half_GHz)))
+
+if not _figK_rows:
+    print(f'  WARNING: no FEM female half files matched in {DATA_DIR!r}; skipping Figure K.')
+else:
+    _figK_pf = np.array([r[0] for r in _figK_rows])
+    _figK_norm = plt.Normalize(vmin=_figK_pf.min(), vmax=_figK_pf.max())
+    _figK_cmap = plt.cm.viridis
+    _pf_min    = _figK_pf.min()
+
+    # (ylabel, S-row, S-col, kind-is-reflection, file suffix, csv qty)
+    _figK_panels = [
+        (r'$S_{11}$ (dB)', 0, 0, True,  's11db', 'S11 magnitude'),
+        (r'$S_{21}$ (dB)', 1, 0, False, 's21db', 'S21 magnitude'),
+    ]
+
+    for _ylabel, _si, _sj, _is_refl, _suffix, _qty in _figK_panels:
+
+        fig, ax = make_single_fig()
+        # Match Fig H's axes box so the panels align in the paper; the
+        # headroom above the axes holds a horizontal colorbar instead.
+        fig.subplots_adjust(left=_LEFT, right=_RIGHT, top=0.78, bottom=_BOTTOM)
+
+        _cols = [f_half_GHz]
+        _hdr  = ['Frequency (GHz)']
+        for _pf_um, _S in _figK_rows:
+            _y  = 20.0 * np.log10(np.maximum(np.abs(_S[:, _si, _sj]), 1e-12))
+            _lw = 1.6 if _pf_um == _pf_min else 1.0
+            _z  = 3 + (_figK_pf.max() - _pf_um)
+            ax.plot(f_half_GHz, _y, color=_figK_cmap(_figK_norm(_pf_um)),
+                    lw=_lw, zorder=_z)
+            _cols.append(_y)
+            _hdr.append(f'{_qty} pf={_pf_um:g}um (dB)')
+
+        _y_min = 20.0 * np.log10(
+            np.maximum(np.abs(_figK_rows[0][1][:, _si, _sj]), 1e-12))
+        _ir    = np.argmax(_y_min) if _is_refl else np.argmin(_y_min)
+        ax.annotate(f'in-band resonance\n($pf = {_pf_min:g}\\,\\mu$m)',
+                    xy=(f_half_GHz[_ir], _y_min[_ir]),
+                    xytext=(0.22, 0.78) if _is_refl else (0.30, 0.55),
+                    textcoords='axes fraction',
+                    fontsize=7, ha='left', va='center', color='0.15',
+                    arrowprops=dict(arrowstyle='->', lw=0.8, color='0.25', shrinkB=2))
+
+        ax.set_ylabel(_ylabel)
+        style_ax(ax, f_half_GHz[0], f_half_GHz[-1])
+
+        # Horizontal colorbar in the band above the axes, spanning the same
+        # width as the plot (mirrors the pm secondary axis on Fig H).
+        _pos  = ax.get_position()
+        _cax  = fig.add_axes([_pos.x0, _pos.y1 + 0.015, _pos.width, 0.025])
+        _sm   = plt.cm.ScalarMappable(norm=_figK_norm, cmap=_figK_cmap)
+        _sm.set_array([])
+        _cbar = fig.colorbar(_sm, cax=_cax, orientation='horizontal')
+        _cbar.ax.xaxis.set_ticks_position('top')
+        _cbar.ax.xaxis.set_label_position('top')
+        _cbar.set_label('Female pin recession pf (\u00b5m)', fontsize=9, labelpad=2)
+        _cbar.ax.tick_params(labelsize=8, pad=1)
+
+        save_fig(fig, f'figK_female_resonance_{_suffix}')
+
+        write_csv(
+            filepath=os.path.join(
+                RESULTS_DIR, f'FigureK_female_resonance_{_suffix}.csv'),
+            header_row=_hdr,
+            data_columns=_cols,
+        )
+
+        _extremum = 'peak' if _is_refl else 'notch'
+        print(f'  {_suffix}: {_extremum} |S| = {_y_min[_ir]:.4f} at '
+              f'{f_half_GHz[_ir]:.2f} GHz (pf = {_pf_min:g} um)')
+
+    print('  Figure K done.')
 
 
 print('\nAll figures and CSV files written to:', os.path.abspath(RESULTS_DIR))

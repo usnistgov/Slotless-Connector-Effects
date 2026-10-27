@@ -1,26 +1,3 @@
-! Touchstone file exported from HFSS 2026.1.0
-!
-! Variables:
-!        DeembedToMiddleGap = 0
-!        FillGap = 0
-!        IdealFemale = 0
-!        IdealMale = 0
-!        RefPlaneTranslation = 0
-!        d1 = 1.0423mm
-!        d2 = 1.0423mm
-!        dh = 530um
-!        do = 2.4mm
-!        fi = 50um
-!        fo = 15um
-!        hl = 150um
-!        l1 = 0.5mm
-!        l2 = 0.5mm
-!        mi = 15um
-!        mo = 15um
-!        pd = 511um
-!        pg = 30um
-!        tooling_length = 15um
-!
 # GHz S MA R 50.000000
 ! Terminal data exported
 ! Port[1] = 1

@@ -1,67 +1,9 @@
-# -*- coding: utf-8 -*-
 """
 Created on Fri Aug 30 09:47:33 2024
 
-@author: cjl2 and crc9
+@authors: cjl2 and crc9
 """
 
-# Here we build models of "half connectors" so that we can account for the shape of the connectors on our S-parameter calibration standards.
-# The goal is to design the half connectors such that two cascaded half connectors have the same S-parameters as a full-wave simulation of cascaded connectors with the same geometry.
-
-
-# Change log (these refer to the version in the file name - e.g., ModelConnectors_v7.py is v7. Function name version numbers have a different meaning. Sorry :/)
-#
-# v1 - First pass, 2.4 mm slotless connector inductance model
-# v2 - Add Type N and 3.5 mm
-# v3 - Add capacitance estimate
-# v4 - Add reference plane for half-connector model (never completed)
-# v5 - Switch from MATLAB to Python and incorporate distributed effects
-# v6 - Incorporate series capacitance of the pin gap
-# v6.1 - Add support for MUFmeas uncertianty propagation
-# v7 - Improve capacitance model and add lumped-inductance models
-# v8 - Female inner chamfer (1e) modeled as a full L+C coaxial taper; bore reverted to hl
-
-
-# Recomended functions for modeling half connectors
-# connector_half_male_v1
-# connector_half_female_slotless_v2
-
-# Dependencies
-# 
-# Anaconda python (https://www.anaconda.com/download)
-# scikit-rf (https://scikit-rf.readthedocs.io/en/latest/tutorials/Installation.html)
-# RockyMountainEllipseRefactor (stable branch at https://gitlab.nist.gov/gitlab/dcg2/rme-refactor)
-# Documentation for RME https://rme-refactor-dcg2-6e8352d25582ae2c4c5845d60e2e6a419dabbbc9f7725.ipages.nist.gov/
-
-# Physical approximations
-#
-# The metal is lossless
-# The dielectric is taken to be vacuum
-# Some models ignore pin-gap series capacitance
-
-# Varible descriptions
-#
-# "orientation" indicates the orientation of the ports of the model. If you think about a female-male junction, the female side has "port 1" orientation, and the male side has "port 2" orientation.
-#     For half-connector models, 1 means that the plane at port 1 slices ideal coax and the plane at port 2 slices the pin gap
-#     For half-connector models, 2 flips the orientation
-# "zero_length" is a boolean that sets whether to deembed the physical length of the model
-#     For half-connector models, True means that everything is translated to the outer conductor reference plane with the propagation constant of ideal coax.
-#     For full-connector models, True means that everything is translated to the middle of the pin gap.
-#     For half-connector models, False means that one plane is at the beginning of the outer chamfer of the inner conductor and the other plane is at the outer conductor reference plane.
-#     For full-connector models, False means that the planes are at the beginnings of the outer chamfers of the inner conductors.
-# "pr" is the pin recession in units of meters.
-#     For half-connector models, positive numbers indicate recessed pins and negative numbers indicate protruding pins.
-#     For full-connector models, positive numbers indicate pin gaps and negative numbers indicate overlapping pins. Negative numbers are not physical.
-
-# Todo list
-# 
-# Test contact resistance
-# Test lossy metal
-# implement permittivity of air
-# Come up with a model that accounts for the actual pin gap and corrects for systematic effects that result from non-ideal pin gaps.
-# Come up with a male half connector model that accounts for the influence of the male pin diameter on the female device that is attached to it.
-# Vectorize the functions to make them faster for RockyMountainEllipseRefactor (https://gitlab.nist.gov/gitlab/dcg2/rme-refactor)
-# Rename things so that v0, v1, and v2 don't have two different meanings.
 
 
 import numpy as np
@@ -87,30 +29,30 @@ def radial_slot_analytic(
 
 
 
-    # ── Physical constants ────────────────────────────────────────────────────
-    mu0  = 4 * np.pi * 1e-7          # H/m
-    c0   = 299_792_458.0             # m/s
-    eps0 = 1.0 / (mu0 * c0**2)       # F/m
-    EpsR = 1.0                        # vacuum (matches original code)
+    # Physical constants
+    mu0  = 4 * np.pi * 1e-7         
+    c0   = 299_792_458.0       
+    eps0 = 1.0 / (mu0 * c0**2)  
+    EpsR = 1.0  
     mu   = mu0
     eps  = EpsR * eps0
 
-    d = pg      # axial gap height  (called 'd' in the LaTeX)
+    d = pg      # axial gap height
     b = di / 2  # outer radius  – Port 1
     a = pd / 2  # inner radius  – Port 2
 
-    f   = freq.f                      # Hz, shape (Nf,)
-    w   = 2 * np.pi * f               # rad/s
-    beta = w / c0                     # propagation constant, rad/m  (β = ω/c)
+    f   = freq.f                   
+    w   = 2 * np.pi * f    
+    beta = w / c0      
 
-    # ── r-dependent characteristic impedance (LaTeX eq. Z0) ──────────────────
-    # Z0(r) = sqrt(μ/ε) * d / (2π r)
-    eta = np.sqrt(mu / eps)           # wave impedance of medium (~377 Ω)
+
+
+    eta = np.sqrt(mu / eps) 
 
     def Z0(r):
         return eta * d / (2 * np.pi * r)
 
-    # ── Hankel functions and their r-derivatives ──────────────────────────────
+    # Hankel functions and their r-derivatives 
     # h1vp(0, x) = dH0^(1)/dx  and we need dH0/dr = β * dH0/dx
     #
     # scipy:
@@ -125,17 +67,16 @@ def radial_slot_analytic(
     def dH2(x): return h2vp(0, x)   # = d/dx H0^(2)(x)
 
     # Pre-evaluate at both radii for all frequencies
-    ba = beta * a   # shape (Nf,)
-    bb = beta * b   # shape (Nf,)
+    ba = beta * a   
+    bb = beta * b  
 
     H1a,  H2a  = H1(ba),  H2(ba)
     H1b,  H2b  = H1(bb),  H2(bb)
     dH1a, dH2a = dH1(ba), dH2(ba)
     dH1b, dH2b = dH1(bb), dH2(bb)
 
-    # ── Port impedances Z0(a) and Z0(b) ──────────────────────────────────────
-    Z0a = Z0(a)   # scalar
-    Z0b = Z0(b)   # scalar
+    Z0a = Z0(a)  
+    Z0b = Z0(b)  
 
     # Compute Z-matrix: open-circuit each port in turn
     Nf = len(f)
@@ -159,7 +100,7 @@ def radial_slot_analytic(
         Z_mat[k, 1, 0] = A2 * H1b[k] + B2 * H2b[k]  # Z21
         Z_mat[k, 1, 1] = A2 * H1a[k] + B2 * H2a[k]  # Z22
 
-# Conjugate to convert e^{+iwt} -> e^{-iwt} (scikit-rf convention)
+# Conjugate to convert e^{+iwt} -> e^{-iwt} 
     net = rf.Network(frequency=freq, z=np.conj(Z_mat), z0=z0_port)
     return net
 
@@ -171,7 +112,7 @@ def inductance_coax(a,b):
     # b is the outer radius of a coax in meters
     # L is the inductance per unit length of the coax in Henries per meter
     
-    # Findamental constants
+    # Fundamental constants
     mu0 = 4*np.pi*1E-7 # free space permeability, N/A^2
     
     # Inductance of a differential length of coaxial line with perfect electrical conductors
@@ -186,31 +127,6 @@ def inductance_coax_taper(a1,a2,b1,b2,length):
     # b2 is the outer radius of a coax in meters at the end of the taper
     # length is the length of the taper in meters
     # L is the inductance in henries
-    
-    # # Data for debugging
-    # freq = rf.Frequency(1, 50, 50, 'GHz') # typical frequency list
-    # do = 2.4E-3 # meters, female outer conductor diameter
-    # di = 1.0423E-3 # meters, female inner conductor diameter
-    # fo = 15E-6 # meters, female outer chamfer length
-    # fi = 50E-6 # meters, female inner chamfer length
-    # dh = 530E-6 # meters, inner bore diameter
-    # hl = 150E-6 # meters, inner bore depth after inner chamfer
-    # rc = 0.000001, # ohm, contact resistance
-    # pd = 511E-6 # meters, pin diameter
-    # pg = 15E-6 # meters, pin gap
-    # pr = 15E-6 # meters, pin recession (negative values indicate pin protrusion)
-    # # pin gap (should yield 2.1384 pH)
-    # a1 = pd/2
-    # a2 = pd/2
-    # b1 = di/2
-    # b2 = di/2
-    # length = pr    
-    # # female outer chamfer (should yield 0.043594 pH)
-    # a1 = di/2
-    # a2 = di/2-fo
-    # b1 = di/2
-    # b2 = di/2
-    # length = fo
 
     L = integrate.quad(lambda x: inductance_coax(a1+(a2-a1)*x/length,b1+(b2-b1)*x/length),0,length) # H
     # dL = L[1] # Uncertainty estimate from the numerical integral
@@ -264,18 +180,7 @@ def pin_gap_no_cap_v1(
     # We ignore the pin-gap capacitance between the faces of the idealized coax pins.
     # The physical length of the model is pin_gap.
     
-    # We model the pin gap as a length of transmission line.
-    # I figure that the shoulders of the pin gap screen out the transverse electric field, so the pin gap transmission line has the same capacitance per unit length as ideal coax.
-    # On the other hand, the shoulders don't screen out the magnetic field, so the inductance per unit length is higher than regular coax.
     
-    # I have not compared this model to simulations for very large pin gaps, but it probably has limited accuracy when the pin gap gets to be comparable to the pin radius.
-    # The model works well for moderate pin gaps (e.g., 10 µm to 30 µm), but it doesn't work as well as a model that includes pin-gap capacitance.
-    # The model also works for small, zero, and negative pin gaps, which are harder to model when including pin-gap capacitance.
-    
-    # Mathematically, since there is no pin-cap capacitance, the model is well-behaved for any pin gap (including zero pin gap).
-    # Mathematically, a handy feature of this model is that a negative pin gap is the same as the inverse of a positive pin gap. This can be useful when you have protruding pins.
-    
-    # Build a model for the pin gap without the series capacitance between the faces of the pins
     coax_ideal =  Coaxial(frequency=freq, z0_port=50, Dint=diameter_inner_conductor, Dout=diameter_outer_conductor, epsilon_r=1, tan_delta=0, sigma=1e+99)
     coax_pin =    Coaxial(frequency=freq, z0_port=50, Dint=diameter_pin,             Dout=diameter_outer_conductor, epsilon_r=1, tan_delta=0, sigma=1e+99)
     coax_hybrid = DistributedCircuit(frequency=freq, z0_port=50, C=coax_ideal.C, L=coax_pin.L, R=0, G=0)
@@ -301,8 +206,6 @@ def inner_conductor_outer_chamfer_v1(
     # The length of the chamfer is the length along the axis of the center conductor.
     # The outer conductor diameter is constant.
     
-    # Compared to v0 of the model, this incorporates distributed effects along the taper.
-    # The distributed effects are typically negligable, so it should agree pretty well with the v0 model.
     
     # Build a model for the chamfer
     model = rf.taper.Linear(
@@ -320,9 +223,6 @@ def inner_conductor_outer_chamfer_v1(
                 'sigma': 1e+99}
         ).network
     
-    # Sanity check
-    # L_eff = (-1/model.y[:,0,1])/(1j*freq.w)
-    
     # It can be convenient to consider the influence of the chamfer as if it were a lumped element network at the face of the pin.
     # We do this by de-embedding a length of ideal coax from the chamfer.
     if zero_length:
@@ -334,9 +234,6 @@ def inner_conductor_outer_chamfer_v1(
             diameter_inner_conductor = diameter_inner_conductor, # meters, inner conductor diameter
             )
         
-        # Sanity check
-        # L_eff = (-1/model.y[:,0,1])/(1j*freq.w) # The inductance model in Matlab said 0.043594 pH. This was ~0.043607 pH. Close enough for me.
-
     # That's all folks
     return model # 2-port scikit-rf network object
 
@@ -354,12 +251,6 @@ def female_slotless_inner_structure_v1(
     # A slotless collet has a chamfered inner edge to help the male pin enter the collet without damaging the face of the slotless collet.
     # After the chamfered inner edge, there is a bore that leads to the fingers of a collet.
     
-    # Our approach is to make a series impedance that accounts for the influence of the inner chamfer, inner bore, and the contact resistance of the collet fingers.
-    # We will model the chamfer as a tapered transmission line.
-    # We will model the bore as a length of coaxial cable.
-    # We will model the contact resistance as a resistor at the end of the tiny coax cable.
-    # The cascade of these three elements will be a lumped impedance with zero physical length in the model. That is, the series impedance is located at face of the female pin and takes up no axial distance.
-    # The model haz zero electrical length
                 
     # Build a model for the female inner chamfer
     taper_fi = rf.taper.Linear(
@@ -378,8 +269,6 @@ def female_slotless_inner_structure_v1(
             'sigma': 1e+99}
         ).network
     
-    # Sanity check
-    # L_eff_taper = (-1/taper_fi.y[:,0,1])/(1j*freq.w) # this seems a little low
     
     # Build a model for the female inner bore
     coax_micro = Coaxial( # This coax is inside the female collet.
@@ -392,18 +281,12 @@ def female_slotless_inner_structure_v1(
         sigma=1e+99)
     bore_hl = coax_micro.line(length_hole, unit='m') # This tiny piece of coax is so cute.
     
-    # Sanity check
-    # L_eff_bore = (-1/bore_hl.y[:,0,1])/(1j*freq.w) # this looks about right
-    
     # Build a model for the contact resistance
     contact_rc = coax_micro.resistor(contact_resistance) ** coax_micro.short()
     
     # Make a series element out of the inner chamfer, inner bore, and contact resistance
     oneport = taper_fi ** bore_hl ** contact_rc # The first two are two-port networks, but the last one is a one-port network, so the whole thing forms a one-port network
     inner_network = rf.Circuit.SeriesImpedance(freq, oneport.z[:,0,0], 'series_impedance', z0=50) # The shunt impedance of the one-port network is a series impedance in the connector
-    
-    # Sanity check
-    # L_eff = (-1/inner_network.y[:,0,1])/(1j*freq.w)
     
     # That's all folks
     return inner_network # 2-port scikit-rf network object
@@ -420,15 +303,7 @@ def male_inner_chamfer_v1(
         ):
     
     # This is a model of the chamfer at the base of the male pin. It connects the male pin to the face of the male center conductor.
-
-    # This one is a little tricky. The taper at the base of the male pin changes the inductance per unit length along the pin,
-    # but there is not much transverse electric field since the electric field of the coax is screened out by the shoulder of 
-    # the center pin. As a result, the capacitance per unit length is approximately the same as ideal coax.
     
-    # Compared to v0 of the model, this incorporates distributed effects along the taper.
-    # The distributed effects are typically negligable, so it should agree pretty well with the v0 model.
-    
-    # Make more compact names to make the lambda function more readable
     do = diameter_outer_conductor
     di = diameter_inner_conductor
     pd = diameter_pin
@@ -476,12 +351,6 @@ def male_inner_chamfer_v1(
             'G':0}
         ).network
     
-    # Sanity check
-    # L_eff_taper_mi = (-1/taper_mi.y[:,0,1])/(1j*freq.w)
-    
-    # It can be convenient to consider the influence of the chamfer as if it were a lumped-element network at the face of the pin.
-    # We do this by de-embedding a length of coax from the chamfer. Since the chamfer is in the pin gap, we need to de-embed a length of coax that is like the pin gap.
-    # The chamfer is after the face of the pin, so we remove the length of coax from port 2 of the taper model.
     if zero_length:
         
         # Make a network that represents how the chamfer would behave if it was just a length of ideal-diameter pin
@@ -493,196 +362,13 @@ def male_inner_chamfer_v1(
             pin_gap = length_chamfer, # meters, distance between center conductor pin faces
             )
         
-        # Sanity check
-        # L_eff_line_segment = (-1/line_segment.y[:,0,1])/(1j*freq.w)
         
         # De-embed the ideal pin from the tapered pin
         taper_mi = taper_mi ** line_segment.inv # de-embed the length of line from port 2 by right-multiplying with the inverse
         
-        # Sanity check
-        # L_eff = (-1/taper_mi.y[:,0,1])/(1j*freq.w) # this looks about right
     
     # That's all folks
     return taper_mi  # 2-port scikit-rf network object
-
-
-def connector_full_female_slotless_with_cap_v2(
-        freq = rf.Frequency(1, 50, 50, 'GHz'), # Typical frequency list
-        do = 2.4E-3, # meters, outer conductor diameter
-        di = 1.0423E-3, # meters, inner conductor diameter
-        fo = 15E-6, # meters, female outer chamfer length
-        fi = 50E-6, # meters, female inner chamfer length
-        dh = 530E-6, # meters, female inner bore diameter
-        hl = 150E-6, # meters, female inner bore depth after inner chamfer
-        rc = 0.000001, # ohm, contact resistance
-        pd = 511E-6, # meters, pin diameter
-        mo = 15E-6, # meters, male outer chamfer length
-        mi = 0.1E-6, # meters, male inner chamfer length
-        pg = 20E-6, # meters, pin gap
-        orientation = 1, # Connector orientation
-        zero_length = True, # If True, then deembed the physical lenght of the connector to the middle of the pin gap
-        ):
-       
-    # Here we build a compact model of a "full connector" with a 2.4 mm female slotless connector on port 1 with a 2.4 mm male connector on port 2.
-    # This doesn't help with half connectors, but it does illustrate that compact models are an accurate representation of mated connectors.
-    # The S-parameters can be compared to full-wave simulations or to Figs. 8, 9, 12, and 13 from IEEE Std 287.3-2021.
-    
-    
-    # We start by modeling the outer chamfer of the female center conductor as in other models.
-    # Next, we consider the gap between the face of the female pin and the face of the pin of an ideal coax connecter.
-    # We treat the gap between these faces as a radial slot waveguide with two ports and consider a wave that travels radially between the ports.
-    # One port is at the outer face of the pin gap and the other port is at the face a cylinder with diameter and axis aligned with the inner bore of the female connector
-    # We divide the radial slot waveguie into discreet segments and cascade them to come up with the S-parameters between the ports.
-    # Next, we consider a lumped-element inductance that accounts for the magnetic fields near the female inner chamfer, in the space of the female-bore cylinder between the pin faces, and in the space taken up by the male inner chamfer.
-    # Next, we model the region between the female pin face and the female contact point as a micro coax.
-    # Next, we model the pin contact as a contact resistance.
-    # Finally, we cascade the two-port network of the radial waveguide, the two-port network of the serires inductance, the two-port network of the micro coax, and the one-port network of the pin contact.
-    # We then convert the one-port network that represents this cascade as a series impedance, which is considered to be the impedance between the faces of the female and male pin.
-    # We convert the series impedance into effective resistance and inductance per unit length, them combine these with the usual distributed circuit parameters of coax to come up with a model of the pin gap that includes the inner structure of the female connector.
-    # We end by modeling the outer chamfer of the male center conductor as in other models.
-
-    
-    # Build a model for the female-inner-conductor outer-shoulder chamfer
-    model_chamfer_female = inner_conductor_outer_chamfer_v1(
-        freq, # Frequency list
-        do, # meters, outer conductor diameter
-        di, # meters, inner conductor diameter
-        fo, # meters, inner conductor chamfer length
-        zero_length = False # if true, we get the influence of the chamfer de-embedded to the face of the pin
-        )
-    
-    # Model the pin gap as a radial slot waveguide that goes from the outer face of an ideal pin gap to the face of the female collet bore hole
-    model_slot = radial_slot_analytic(
-        freq, # frequency list
-        di, # meters, inner conductor diameter
-        dh, # meters, pin diameter
-        pg, # meters, pin gap is the distance between center conductor pin faces
-        )
-    
-    # Transition inductance (1d) + male inner chamfer (2c) stay lumped (screened, inductance-only).
-    # The female inner chamfer (1e) is NO LONGER lumped here -- it becomes taper_fi below.
-    L_corner = inductance_coax_taper(pd/2,pd/2,dh/2,dh/2,pg) # in the pin gap, there is magnetic field between the face of the male pin and face of the female collet bore hole.
-    L_chamfer_mi = -inductance_coax_taper(pd/2,pd/2,dh/2,dh/2+mi,mi)  # the male inner chamfer removes inductance by taking up space that would otherwise be filled with magnetic fields
-    L_combo = L_corner + L_chamfer_mi
-    
-    # Turn the lumped element inductances into series impedance network models
-    model_corner = rf.Circuit.SeriesImpedance(freq, 1j*freq.w*L_combo, 'series_impedance', z0=50)
-    
-    # Female inner chamfer (1e): full coaxial taper carrying BOTH L and C.
-    # It is a well-defined coaxial region (pin inside the tapered bore wall), so the
-    # transverse E field is confined and capacitance must be assigned. Outer diameter
-    # tapers from dh+2*fi (wide opening, facing the pin gap) to dh (matching the bore).
-    taper_fi = rf.taper.Linear(
-        med=Coaxial,
-        param='Dout',
-        start=dh+2*fi,
-        stop=dh,
-        length=fi,
-        n_sections=max(int(np.ceil(fi/1E-6)),1),  # one segment per micron, min one
-        med_kw={'frequency': freq,
-                'z0_port': 50,
-                'Dint': pd,
-                'epsilon_r': 1,
-                'tan_delta': 0,
-                'sigma': 1e+99}
-        ).network
-    
-    # Build a model for the female inner bore (now over hl only; the chamfer length fi
-    # is carried by taper_fi above, not absorbed into the bore).
-    coax_micro = Coaxial( # This coax is inside the female collet.
-        frequency=freq, 
-        z0_port=50, 
-        Dint=pd, 
-        Dout=dh, 
-        epsilon_r=1, 
-        tan_delta=0, 
-        sigma=1e+99) 
-    model_hl = coax_micro.line(hl, unit='m')
-    
-    # Build a model for the contact resistance
-    model_rc = coax_micro.resistor(rc) ** coax_micro.short()
-    
-    # Cascade: slot -> transition inductance (1d) -> inner chamfer taper (1e) -> bore (1f) -> contact (1g)
-    model_cascaded = model_slot ** model_corner ** taper_fi ** model_hl ** model_rc
-    
-    # Convert the one-port into a series impedance
-    Z = rf.Circuit.SeriesImpedance(freq, model_cascaded.z[:,0,0], 'series_impedance', z0=50) # The shunt impedance of the one-port network is a series impedance in the connector
-    
-    # Extract the effective resistance and inductance
-    R_eff = (-1/Z.y[:,0,1]).real
-    L_eff = ((-1/Z.y[:,0,1])/(1j*freq.w)).real
-    
-    # # Sanity check
-    # # For comparison, figure out the inductance of an inductance-only model
-    # L_bore = inductance_coax(pd/2,dh/2)*(hl+fi) # Inductance of the bore in the female slotless connector, H
-    # L_pg = inductance_coax(pd/2,di/2)*pg # Inductance of the pin gap, H
-    # L_all = L_bore + L_chamfer_fi + L_chamfer_mi + L_pg # Female connector inductance without pin gap capacitance or distributed effects, H
-    # # For comparison, also figure out effective inductance of an LC circuit model
-    # C = pin_gap_capacitance_v1(di, dh, pg) # get the "tuned up" capacitance, F
-    # Z_C = 1/(1j*freq.w*C) # Impedance of the capacitor, Ohm
-    # Z_L = 1j*freq.w*L_all # Impedance of the inductance, Ohm
-    # Z_LC = 1/(1/Z_C+1/Z_L) # Impedance of the parallel combination, Ohm
-    # L_eff_LC = Z_LC.imag/(freq.w) # Effective female connector inductance with pin gap capacitance but not distributed effects, H
-    # # Plot the effective inductances of all three models (Heurēka! If we account for distributed effects, we don't need the factor of 0.7 in the capacitance!)
-    # plt.figure()
-    # plt.plot(freq.f*1E-9,L_eff*1E12,label='Distributed model') # effective inductance, including distributed effects in the radial slot and the bore
-    # plt.plot(np.array([freq.f[0], freq.f[-1]])*1E-9,np.array([L_all, L_all])*1E12,label='Inductance-only model') # ideal inductance
-    # plt.plot(freq.f*1E-9,L_eff_LC*1E12,label='Lumped-element model')
-    # plt.xlabel('Frequency (GHz)')
-    # plt.ylabel('Inductance (nH)')
-    # plt.legend()
-    
-    # Convert to effective distributed circuit parameters
-    R_eff_distributed = R_eff/pg # ohm/m
-    L_eff_distributed = L_eff/pg # H/m
-            
-    # Build an effective distributed circuit for the "ideal length" pin gap
-    coax_ideal = Coaxial( # We'll use this to get the capacitance and inductnce per unit length of ideal coax
-        frequency=freq, 
-        z0_port=50, 
-        Dint=di, 
-        Dout=do, 
-        epsilon_r=1, 
-        tan_delta=0, 
-        sigma=1e+99)
-    coax_hybrid = DistributedCircuit(frequency=freq, z0_port=50, C=coax_ideal.C, L=coax_ideal.L+L_eff_distributed, R=R_eff_distributed, G=0)
-    model_pg_eff = coax_hybrid.line(pg, unit='m') # network model of the pin gap including the inner structure of the female connector
-    
-    # Sanity check
-    # L_eff = (-1/model_pg_eff.y[:,0,1])/(1j*freq.w) # The finite length of the model makes it look smaller than the inductance of an inductance-only model.
-    
-    # Build a model for the male-inner-conductor outer-shoulder chamfer
-    model_chamfer_male = inner_conductor_outer_chamfer_v1(
-        freq = freq, # Frequency list
-        diameter_outer_conductor = do, # meters, outer conductor diameter
-        diameter_inner_conductor = di, # meters, inner conductor diameter
-        length_chamfer = mo, # meters, inner conductor chamfer length
-        zero_length = False # if true, we get the influence of the chamfer de-embedded to the face of the pin
-        )
-    
-    # Put the chamfer, the pin gap with capacitance, the "tune-up" pin gap, and the male outer chamfer in series
-    half_connector = model_chamfer_female ** model_pg_eff ** model_chamfer_male
-    
-    # Translate the reference planes, if needed
-    # To make things easy for calibration services, we can make "zero length" half connectors.
-    # This makes the air line lengths in TRL the same as the physical lengths of the outer conductors.
-    # We don't want zero length if we are comparing cascaded half connectors to a simulation of a full connector
-    # We don't want zero length if we are comparing cascaded half connectors to the data in IEEE 287.3-2021
-    if zero_length:
-        half_connector = translate_reference_planes(
-            half_connector, # scikit-rf network object
-            length_port1=fo+pg/2, # meters, distance to translate the reference plane on port 1, positive is away from network analyzer
-            length_port2=mo+pg/2, # meters, distance to translate the reference plane on port 2, positive is away from network analyzer
-            diameter_outer_conductor = do, # meters, outer conductor diameter
-            diameter_inner_conductor = di, # meters, inner conductor diameter
-            )
-  
-    # Flip the ports if needed
-    if orientation == 2:
-        half_connector = half_connector.flipped()
-        
-    # That's all folks
-    return half_connector # 2-port scikit-rf network object
 
 
 def connector_half_male_v1(
@@ -699,21 +385,6 @@ def connector_half_male_v1(
 
     # This is a half-connector model for a 2.4 mm male connector.
     
-    # This includes distributed effects in the tapers and the pin gap.
-    # This does not include a pin-gap capacitance.
-    
-    # # Debugging data for 2.4 mm connectors
-    # freq = rf.Frequency(1, 50, 50, 'GHz') # Typical frequency list
-    # do = 2.4E-3 # meters, outer conductor diameter
-    # di = 1.0423E-3 # meters, inner conductor diameter
-    # mo = 15E-6 # meters, male outer chamfer length
-    # mi = 0.1E-6 # meters, male inner chamfer length
-    # pd = 511E-6 # meters, pin diameter
-    # pr = 0E-6 # meters, pin recession (negative values indicate pin protrusion)
-    # orientation = 1 # Connector orientation
-    # zero_length = True # If True, then deembed the physical lenght of the connector with a length of ideal coax
-        
-    # Build a model for the male-inner-conductor outer-shoulder chamfer
     outer_chamfer = inner_conductor_outer_chamfer_v1(
         freq = freq, # frequency list
         diameter_outer_conductor = do, # meters, outer conductor diameter
@@ -721,9 +392,6 @@ def connector_half_male_v1(
         length_chamfer = mo, # meters, inner conductor chamfer length
         zero_length = False,
         )
-    
-    # Sanity check - it should look like an inductance-only model when zero-length is true for the outer chamfer
-    # L_eff = (-1/outer_chamfer.y[:,0,1])/(1j*freq.w) # An analytic model says 0.043594 pH, this gets 0.043608 pH. Close enough.
     
     # Build a model for the male inner chamfer
     inner_chamfer = male_inner_chamfer_v1(
@@ -735,9 +403,6 @@ def connector_half_male_v1(
         zero_length = False, # We are going to model the full length of the pin gap next, so we don't want the length of the taper here.
         )
     
-    # Sanity check - it should look like an inductance-only model when zero-length is true for the inner chamfer
-    # L_eff = (-1/inner_chamfer.y[:,0,1])/(1j*freq.w) # An analytic model says -0.086388 pH, this gets -0.08633 pH. Close enough.
-    
     # Build a model for the pin gap
     pingap_pg = pin_gap_no_cap_v1(
         freq = freq, # frequency list
@@ -747,32 +412,10 @@ def connector_half_male_v1(
         pin_gap=pr-mi, # meters, difference between specified pin recession and the ideal pin gap
         )
     
-    # # Look at the S-parameters
-    # plt.figure(1), plt.clf()
-    # pingap_pg.plot_s_mag(1,0,label='S21 magnitude')
-    # pingap_pg.plot_s_mag(0,1,label='S12 magnitude')
-    # plt.xlabel('Frequency (GHz)')    
-    # plt.figure(2), plt.clf()
-    # pingap_pg.plot_s_mag(0,0,label='S11 magnitude')
-    # pingap_pg.plot_s_mag(1,1,label='S22 magnitude')
-    # plt.xlabel('Frequency (GHz)')        
-    # plt.figure(3), plt.clf()
-    # pingap_pg.plot_s_deg(1,0,label='S21 phase')
-    # pingap_pg.plot_s_deg(0,1,label='S12 phase')
-    # plt.xlabel('Frequency (GHz)')    
-    # plt.figure(4), plt.clf()
-    # pingap_pg.plot_s_deg(0,0,label='S11 phase')
-    # pingap_pg.plot_s_deg(1,1,label='S22 phase')
-    # plt.xlabel('Frequency (GHz)')
     
     # Put the outer chamfer, inner chamfer, and pin gap in series
     half_connector = outer_chamfer ** inner_chamfer ** pingap_pg
     
-    # Translate the reference planes, if needed
-    # To make things easy for calibration services, we can make "zero length" half connectors.
-    # This makes the air line lengths in TRL the same as the physical lengths of the outer conductors.
-    # We don't want zero length if we are comparing cascaded half connectors to a simulation of a full connector
-    # We don't want zero length if we are comparing cascaded half connectors to the data in IEEE 287.3-2021
     if zero_length:
         half_connector = translate_reference_planes(
             half_connector, # scikit-rf network object
@@ -782,34 +425,10 @@ def connector_half_male_v1(
             diameter_inner_conductor = di, # meters, inner conductor diameter
             )
         
-        # Sanity check - it should look like an inductance-only model if Zero-length is true
-        # L_eff = (-1/half_connector.y[:,0,1])/(1j*freq.w) # An analytic model says -0.042794 pH. This gets -0.04273 pH. Close enough.
-  
     # Flip the ports if needed
     if orientation == 2:
         half_connector = half_connector.flipped()
     
-    # # Look at the S-parameters
-    # plt.figure(1), plt.clf()
-    # half_connector.plot_s_mag(1,0,label='S21 magnitude')
-    # half_connector.plot_s_mag(0,1,label='S12 magnitude')
-    # plt.xlabel('Frequency (GHz)')    
-    # plt.figure(2), plt.clf()
-    # half_connector.plot_s_mag(0,0,label='S11 magnitude')
-    # half_connector.plot_s_mag(1,1,label='S22 magnitude')
-    # plt.xlabel('Frequency (GHz)')        
-    # plt.figure(3), plt.clf()
-    # half_connector.plot_s_deg(1,0,label='S21 phase')
-    # half_connector.plot_s_deg(0,1,label='S12 phase')
-    # plt.xlabel('Frequency (GHz)')    
-    # plt.figure(4), plt.clf()
-    # half_connector.plot_s_deg(0,0,label='S11 phase')
-    # half_connector.plot_s_deg(1,1,label='S22 phase')
-    # plt.xlabel('Frequency (GHz)')
-    
-    # # Get the impedance
-    # Z12 = -1/half_connector.y[:,0,1] # series impedance
-    # Z21 = -1/half_connector.y[:,1,0] # series impedance
     
     # That's all folks
     return half_connector # 2-port scikit-rf network object
@@ -832,21 +451,7 @@ def connector_half_female_slotless_v2(
         ):
        
     
-    # # Data for debugging for 2.4 mm connector
-    # freq = rf.Frequency(1, 50, 50, 'GHz') # typical frequency list
-    # do = 2.4E-3 # meters, female outer conductor diameter
-    # di = 1.0423E-3 # meters, female inner conductor diameter
-    # fo = 15E-6 # meters, female outer chamfer length
-    # fi = 50E-6 # meters, female inner chamfer length
-    # dh = 530E-6 # meters, inner bore diameter
-    # hl = 150E-6 # meters, inner bore depth after inner chamfer
-    # rc = 0.000001, # ohm, contact resistance
-    # pd = 511E-6 # meters, pin diameter
-    # pg_ideal = 15E-6 # meters, ideal pin gap
-    # pr = 20E-6 # meters, pin recession (negative values indicate pin protrusion)
-    # orientation = 1 # Connector orientation
-    # zero_length=True # If True, then deembed the physical lenght of the connector with a length of ideal coax
-    
+  
     # Build a model for the female-inner-conductor outer-shoulder chamfer
     model_chamfer_female = inner_conductor_outer_chamfer_v1(
         freq, # Frequency list
@@ -876,10 +481,6 @@ def connector_half_female_slotless_v2(
         L=coax_pinbore.L, R=0, G=0,
     ).line(pg_ideal, unit='m')
     
-    # Female inner chamfer (1e): full coaxial taper carrying BOTH L and C.
-    # It is a well-defined coaxial region (pin inside the tapered bore wall), so the
-    # transverse E field is confined and capacitance must be assigned. Outer diameter
-    # tapers from dh+2*fi (wide opening, facing the pin gap) to dh (matching the bore).
     taper_fi = rf.taper.Linear(
         med=Coaxial,
         param='Dout',
@@ -895,8 +496,6 @@ def connector_half_female_slotless_v2(
                 'sigma': 1e+99}
         ).network
     
-    # Build a model for the female inner bore (now over hl only; the chamfer length fi
-    # is carried by taper_fi above, not absorbed into the bore).
     coax_micro = Coaxial( # This coax is inside the female collet.
         frequency=freq, 
         z0_port=50, 
@@ -920,25 +519,6 @@ def connector_half_female_slotless_v2(
     R_eff = (-1/Z.y[:,0,1]).real
     L_eff = ((-1/Z.y[:,0,1])/(1j*freq.w)).real
     
-    # # Sanity check
-    # # For comparison, figure out the inductance of an inductance-only model
-    # L_bore = inductance_coax(pd/2,dh/2)*(hl+fi) # Inductance of the bore in the female slotless connector, H
-    # L_pg_ideal = inductance_coax(pd/2,di/2)*pg_ideal # Inductance of the pin gap, H
-    # L_all = L_bore + L_chamfer + L_pg_ideal # Female connector inductance without pin gap capacitance or distributed effects, H    
-    # # For comparison, also figure out effective inductance of an LC circuit model
-    # C = pin_gap_capacitance_v1(di, dh, pg_ideal) # get the "tuned up" capacitance, F
-    # Z_C = 1/(1j*freq.w*C) # Impedance of the capacitor, Ohm
-    # Z_L = 1j*freq.w*L_all # Impedance of the inductance, Ohm
-    # Z_LC = 1/(1/Z_C+1/Z_L) # Impedance of the parallel combination, Ohm
-    # L_eff_LC = Z_LC.imag/(freq.w) # Effective female connector inductance with pin gap capacitance but not distributed effects, H
-    # # Plot the effective inductances of all three models (Heurēka! If we account for distributed effects, we don't need the factor of 0.7 in the capacitance!)
-    # plt.figure()
-    # plt.plot(freq.f*1E-9,L_eff*1E12,label='Distributed model') # effective inductance, including distributed effects in the radial slot and the bore
-    # plt.plot(np.array([freq.f[0], freq.f[-1]])*1E-9,np.array([L_all, L_all])*1E12,label='Inductance-only model') # ideal inductance
-    # plt.plot(freq.f*1E-9,L_eff_LC*1E12,label='Lumped-element model')
-    # plt.xlabel('Frequency (GHz)')
-    # plt.ylabel('Inductance (nH)')
-    # plt.legend()
     
     # Convert to effective distributed circuit parameters
     R_eff_distributed = R_eff/pg_ideal # ohm/m
@@ -955,10 +535,7 @@ def connector_half_female_slotless_v2(
         sigma=1e+99)
     coax_hybrid = DistributedCircuit(frequency=freq, z0_port=50, C=coax_ideal.C, L=coax_ideal.L+L_eff_distributed, R=R_eff_distributed, G=0)
     model_pg_ideal_eff = coax_hybrid.line(pg_ideal, unit='m') # network model of the pin gap including the inner structure of the female connector
-    
-    # Sanity check
-    # L_eff = (-1/model_pg_ideal_eff.y[:,0,1])/(1j*freq.w) # The finite length of the model makes it look smaller than the inductance of an inductance-only model.
-    
+  
     # Make a second pin-gap model to tune up the length of the pin gap
     model_tune_up_pin_gap = pin_gap_no_cap_v1(
         freq = freq, # Frequency list
@@ -968,14 +545,9 @@ def connector_half_female_slotless_v2(
         pin_gap=pr-pg_ideal, # meters, difference between specified pin recession and the ideal pin gap
         )
     
-    # Put the chamfer, the pin gap with capacitance, and the "tune-up" pin gap in series
+    # Put the chamfer, the pin gap with capacitance
     half_connector = model_chamfer_female ** model_pg_ideal_eff ** model_tune_up_pin_gap
     
-    # Translate the reference planes, if needed
-    # To make things easy for calibration services, we can make "zero length" half connectors.
-    # This makes the air line lengths in TRL the same as the physical lengths of the outer conductors.
-    # We don't want zero length if we are comparing cascaded half connectors to a simulation of a full connector
-    # We don't want zero length if we are comparing cascaded half connectors to the data in IEEE 287.3-2021
     if zero_length:
         half_connector = translate_reference_planes(
             half_connector, # scikit-rf network object
