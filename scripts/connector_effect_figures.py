@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """
-generate_new_figs.py
+connector_effect_figures.py
 
 Generates comparison figures as individual single-panel PDFs (|S11|, angle S11,
 |S21|, angle S21) with accompanying CSV files in NIST figure-data format.
