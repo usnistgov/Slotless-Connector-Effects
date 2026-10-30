@@ -44,8 +44,8 @@ import xarray as xr
 
 
 SCRIPT_DIR  = os.path.dirname(os.path.abspath(__file__))
-DATA_DIR    = 'data'
-RESULTS_DIR = 'results'
+DATA_DIR    = os.path.join(os.path.dirname(SCRIPT_DIR), 'data')
+RESULTS_DIR = os.path.join(os.path.dirname(SCRIPT_DIR), 'results')
 os.makedirs(RESULTS_DIR, exist_ok=True)
 
 NOM = {
