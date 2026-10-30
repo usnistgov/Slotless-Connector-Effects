@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """
-generate_new_figs.py
+connector_effect_figures.py
 
 Generates comparison figures as individual single-panel PDFs (|S11|, angle S11,
 |S21|, angle S21) with accompanying CSV files in NIST figure-data format.
@@ -44,8 +44,8 @@ import xarray as xr
 
 
 SCRIPT_DIR  = os.path.dirname(os.path.abspath(__file__))
-DATA_DIR    = 'data'
-RESULTS_DIR = 'results'
+DATA_DIR    = os.path.join(os.path.dirname(SCRIPT_DIR), 'data')
+RESULTS_DIR = os.path.join(os.path.dirname(SCRIPT_DIR), 'results')
 os.makedirs(RESULTS_DIR, exist_ok=True)
 
 NOM = {
@@ -494,8 +494,7 @@ print('  Figure C done.')
 
 
 # Save Fig B/C networks as Touchstone .s2p files
-SP_OUT_DIR = r'K:\672-01\Impedance Research\Cameron\Proof Of Concept\ChrisHalfConnectorIdea'
-os.makedirs(SP_OUT_DIR, exist_ok=True)
+os.makedirs(RESULTS_DIR, exist_ok=True)
 
 # Recompute the halves with 15 um pin recession (pr = 15e-6),
 # all other parameters matching the Fig B / Fig C models.
@@ -523,7 +522,7 @@ _sp_exports = [
 ]
 
 for _net, _stem in _sp_exports:
-    _path = os.path.join(SP_OUT_DIR, _stem + '.s2p')
+    _path = os.path.join(RESULTS_DIR, _stem + '.s2p')
     _net.write_touchstone(_path)
     print(f'  s2p saved: {_path}')
 
